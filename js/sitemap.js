@@ -92,7 +92,7 @@
     $('mapZoom').textContent = '배율 ' + s.zoom;
     $('mapStyleBtn').textContent = s.style === 'sat' ? '일반 지도' : '위성 사진';
     const m = mpp(s.lat, s.zoom) * W;
-    $('mapCap').textContent = (s.name ? s.name + ' · ' : '') + '화면 가로 약 ' + Math.round(m) + ' m. 파란 면이 건물, 굵은 테두리가 대지 경계, 주황 선이 도로로 지정한 변입니다. 대지를 끌거나 화살표로 옮겨 실제 필지에 맞추고, 방향이 어긋나면 위의 정북 방향 값을 고치세요.';
+    $('mapCap').textContent = (s.name ? s.name + ' · ' : '') + '화면 가로 약 ' + Math.round(m) + ' m. 파란 면이 건물, 굵은 테두리가 대지 경계, 주황 선이 도로로 지정한 변입니다. 대지를 끌거나 화살표로 옮겨 실제 필지에 맞추고, 방향이 어긋나면 아래 대지 조건의 정북 방향 값을 고치세요.';
   }
   async function load(force) {
     const s = st();
@@ -256,8 +256,8 @@
     const s = st(), has = !!(s && isFinite(s.lat));
     $('mapStyleBtn').textContent = s && s.style === 'sat' ? '일반 지도' : '위성 사진';
     document.querySelectorAll('#mapTools [data-need="site"]').forEach((b) => { b.disabled = !has || !geo || !geo.ok; });
-    $('mapCap').textContent = !geo || !geo.ok ? '대지 경계가 있어야 지도 위에 겹쳐 그립니다. 위의 대지 조건에서 대지 경계를 먼저 넣으세요.'
-      : has ? (s.name ? s.name + ' · ' : '') + '파란 면이 건물, 굵은 테두리가 대지 경계, 주황 선이 도로로 지정한 변입니다. 대지를 끌거나 화살표로 옮겨 지적도의 필지에 맞추고, 방향이 어긋나면 위의 정북 방향 값을 고치세요. 지적도는 가까이 확대해야 나옵니다.'
+    $('mapCap').textContent = !geo || !geo.ok ? '대지 경계가 있어야 지도 위에 겹쳐 그립니다. 아래의 대지 조건에서 대지 경계를 먼저 넣으세요.'
+      : has ? (s.name ? s.name + ' · ' : '') + '파란 면이 건물, 굵은 테두리가 대지 경계, 주황 선이 도로로 지정한 변입니다. 대지를 끌거나 화살표로 옮겨 지적도의 필지에 맞추고, 방향이 어긋나면 아래 대지 조건의 정북 방향 값을 고치세요. 지적도는 가까이 확대해야 나옵니다.'
         : '주소를 찾거나, 지도를 움직인 뒤 "지도 가운데에 대지 놓기"를 누르면 대지 경계와 건물 윤곽을 지도에 겹쳐 그립니다.';
   }
   async function webStart() {

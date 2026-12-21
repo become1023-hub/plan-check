@@ -6,7 +6,7 @@
   const esc = C.esc, won = C.won;
   const int = (x) => Math.round(x).toLocaleString('ko-KR');
   const f1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
-  const TABS = ['plan', 'law', 'site', 'structure', 'build', 'cost', 'saving', 'risk'];
+  const TABS = ['plan', 'site', 'law', 'structure', 'build', 'cost', 'saving', 'risk'];
   const KEY = 'plancheck.settings.v1';
   const PERSIST = ['use', 'system', 'envelope', 'grade', 'site', 'soil', 'adjacent', 'water', 'start', 'rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj', 'law'];
 
@@ -126,8 +126,8 @@
     const cls = (l) => (l === 'ok' || l === 'warn' || l === 'bad' ? ' is-' + l : '');
     const tile = (t, lab, big, sub, level) => '<button type="button" class="vd' + cls(level) + '" data-go="' + t + '"><small>' + lab + '</small><b>' + esc(big) + '</b><span>' + esc(sub) + '</span></button>';
     $('verdicts').innerHTML =
-      tile('law', '법규', v.law.label, v.law.sub, v.law.level) +
       tile('site', '대지', v.site.label, v.site.sub, v.site.level) +
+      tile('law', '법규', v.law.label, v.law.sub, v.law.level) +
       tile('structure', '구조', v.structure.label, v.structure.sub, v.structure.level) +
       tile('build', '시공', v.build.label, v.build.sub, v.build.level) +
       tile('cost', '공사비', won(co.total), '㎡당 ' + int(co.perM2) + '만원 · ' + v.cost.label, v.cost.level === 'info' ? '' : v.cost.level) +
@@ -235,7 +235,7 @@
     return '<h3 class="sec">법으로 정한 구조 절차와 기준</h3><p class="hint">건축법과 그 하위 규칙이 이 규모·용도의 건축물에 요구하는 구조 관련 절차입니다. 전체 법규 검토는 법규 탭에 있습니다.</p>' + checkCards(items, LSTATUS);
   }
 
-  // ───────── 02 법규(건물 자체 규정) ─────────
+  // ───────── 03 법규(건물 자체 규정) ─────────
   function renderLaw() {
     const its = res.law.items, bad = its.filter((x) => x.status === 'bad'), warn = its.filter((x) => x.status === 'warn');
     let lead = '';
@@ -255,7 +255,7 @@
     $('lawOut').innerHTML = h;
   }
 
-  // ───────── 03 대지 분석 ─────────
+  // ───────── 02 대지 분석 ─────────
   const pct = (x) => Math.round(x * 100) + '%';
   function capCard(st) {
     const c = st.cap, g = st.geo;

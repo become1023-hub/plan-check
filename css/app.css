@@ -267,8 +267,8 @@ a{color:var(--accent)}
 .map-tools button:hover{border-color:var(--ink-2)}
 
 /* 브이월드 지도(독립 홈페이지) */
-.map-leaf{margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden;aspect-ratio:640/460;min-height:320px;background:var(--sunk);isolation:isolate}
+.map-leaf{box-sizing:border-box;width:100%;max-width:100%;margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden;aspect-ratio:640/460;min-height:320px;background:var(--sunk);isolation:isolate}
 .map-leaf .map-site{cursor:grab}
-.map-layers{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px}
+.map-layers{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-start;gap:6px 18px;margin-top:10px}
 .map-tools button:disabled{opacity:.4;cursor:default}
 .leaflet-container{font:12px var(--body)}

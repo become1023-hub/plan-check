@@ -71,8 +71,8 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
       <div class="verdicts" id="verdicts"></div>
       <nav class="tabs" id="tabs" aria-label="검토 영역">
         <a href="#plan" data-tab="plan"><span>01</span>계획안</a>
-        <a href="#law" data-tab="law"><span>02</span>법규</a>
-        <a href="#site" data-tab="site"><span>03</span>대지 분석</a>
+        <a href="#site" data-tab="site"><span>02</span>대지 분석</a>
+        <a href="#law" data-tab="law"><span>03</span>법규</a>
         <a href="#structure" data-tab="structure"><span>04</span>구조</a>
         <a href="#build" data-tab="build"><span>05</span>시공·공정</a>
         <a href="#cost" data-tab="cost"><span>06</span>공사비</a>
@@ -149,6 +149,29 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
       </div>
       <div class="tab" id="tab-site" hidden>
         <p class="lead" id="siteLead"></p>
+        <h3 class="sec">대지 위치 지도</h3>
+        <p class="hint" id="mapHint">주소를 찾아 실제 지도 위에 대지 경계와 건물 윤곽을 겹쳐 봅니다. 지도는 연결해 둔 Mapbox 커넥터로 불러오며, 검색어는 Mapbox로 전송됩니다. 지적도와 용도지역은 나오지 않습니다.</p>
+        <div class="card" id="mapCard">
+          <form class="map-search" id="mapSearch" autocomplete="off">
+            <label class="sr" for="mapQ">주소나 장소 이름</label>
+            <input type="search" id="mapQ" placeholder="도로명 주소나 가까운 건물 이름" maxlength="120">
+            <button type="submit" class="btn" id="mapGo">찾기</button>
+          </form>
+          <ul class="map-results" id="mapResults" hidden></ul>
+          <p class="map-msg" id="mapMsg" role="status" hidden></p>
+          <div class="map-view" id="mapView" hidden>
+            <img id="mapImg" alt="대지 주변 지도" width="640" height="460">
+            <svg id="mapOver" viewBox="0 0 640 460" role="img" aria-label="지도 위에 겹친 대지 경계와 건물 윤곽"></svg>
+          </div>
+          <div class="map-leaf" id="mapLeaf" hidden></div>
+          <div class="map-layers checks-inline" id="mapLayers" hidden></div>
+          <div class="map-tools" id="mapTools" hidden>
+            <span class="grp"><button type="button" data-map="zout" aria-label="축소">−</button><b id="mapZoom"></b><button type="button" data-map="zin" aria-label="확대">+</button></span>
+            <span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button></span>
+            <span class="grp"><span class="lab">대지 옮기기</span><button type="button" data-map="w" aria-label="서쪽으로">←</button><button type="button" data-map="n" aria-label="북쪽으로">↑</button><button type="button" data-map="s" aria-label="남쪽으로">↓</button><button type="button" data-map="e" aria-label="동쪽으로">→</button><button type="button" data-map="reset">가운데로</button></span>
+          </div>
+          <p class="cap" id="mapCap"></p>
+        </div>
         <h3 class="sec">대지 조건</h3>
         <p class="hint" id="lawHint"></p>
         <form class="form" id="siteForm" autocomplete="off">
@@ -195,29 +218,6 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <p class="hint" id="siteGeoHint"></p>
         <div id="sitePlan"></div>
         <div id="siteEdges"></div>
-        <h3 class="sec">대지 위치 지도</h3>
-        <p class="hint" id="mapHint">주소를 찾아 실제 지도 위에 대지 경계와 건물 윤곽을 겹쳐 봅니다. 지도는 연결해 둔 Mapbox 커넥터로 불러오며, 검색어는 Mapbox로 전송됩니다. 지적도와 용도지역은 나오지 않습니다.</p>
-        <div class="card" id="mapCard">
-          <form class="map-search" id="mapSearch" autocomplete="off">
-            <label class="sr" for="mapQ">주소나 장소 이름</label>
-            <input type="search" id="mapQ" placeholder="도로명 주소나 가까운 건물 이름" maxlength="120">
-            <button type="submit" class="btn" id="mapGo">찾기</button>
-          </form>
-          <ul class="map-results" id="mapResults" hidden></ul>
-          <p class="map-msg" id="mapMsg" role="status" hidden></p>
-          <div class="map-view" id="mapView" hidden>
-            <img id="mapImg" alt="대지 주변 지도" width="640" height="460">
-            <svg id="mapOver" viewBox="0 0 640 460" role="img" aria-label="지도 위에 겹친 대지 경계와 건물 윤곽"></svg>
-          </div>
-          <div class="map-leaf" id="mapLeaf" hidden></div>
-          <div class="map-layers checks-inline" id="mapLayers" hidden></div>
-          <div class="map-tools" id="mapTools" hidden>
-            <span class="grp"><button type="button" data-map="zout" aria-label="축소">−</button><b id="mapZoom"></b><button type="button" data-map="zin" aria-label="확대">+</button></span>
-            <span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button></span>
-            <span class="grp"><span class="lab">대지 옮기기</span><button type="button" data-map="w" aria-label="서쪽으로">←</button><button type="button" data-map="n" aria-label="북쪽으로">↑</button><button type="button" data-map="s" aria-label="남쪽으로">↓</button><button type="button" data-map="e" aria-label="동쪽으로">→</button><button type="button" data-map="reset">가운데로</button></span>
-          </div>
-          <p class="cap" id="mapCap"></p>
-        </div>
         <div id="siteOut"></div>
       </div>
       <div class="tab" id="tab-structure" hidden></div>
