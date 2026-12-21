@@ -562,7 +562,7 @@
     } catch (e) {
       msg.hidden = true;
       if (e && e.guide) {
-        $('loadError').innerHTML = '<div class="alert"><b>.' + esc(e.ext) + ' 파일은 브라우저에서 바로 읽을 수 없습니다.</b> ' + esc(e.guide.app) + ' 고유 형식이라 그 프로그램에서 한 번 내보내야 합니다.<ol>' + e.guide.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol></div>';
+        $('loadError').innerHTML = '<div class="alert"><b>.' + esc(e.ext) + ' 파일은 아직 바로 읽지 못합니다.</b> ' + esc(e.guide.app) + ' 파일은 아래처럼 해 주세요.<ol>' + e.guide.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol></div>';
       } else {
         $('loadError').innerHTML = '<div class="alert"><b>파일을 읽지 못했습니다.</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
       }

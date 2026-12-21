@@ -1,24 +1,24 @@
 /* loaders.js — 모델 파일을 읽어 { objects:[{name, layer, cat, pos}] } 형태로 바꾼다.
-   pos는 삼각형당 9개 값(미터, Y축이 위). IFC는 ifc.js가, 3DM은 rhino3dm이, DAE·GLB·FBX·3DS는 three.js 로더가 읽는다. */
+   pos는 삼각형당 9개 값(미터, Y축이 위). IFC는 ifc.js가, 3DM은 rhino3dm이, SKP는 openskp(js/vendor/openskp.js)가 읽는다. */
 (function (root) {
   'use strict';
   const CDN = 'https://cdn.jsdelivr.net/npm/';
   const THREE_PKG = CDN + 'three@0.147.0/';
   const RHINO_PKG = CDN + 'rhino3dm@8.4.0/';
 
-  const FORMATS = {
-    ifc: 'IFC', '3dm': 'Rhino 3DM', obj: 'OBJ', dae: 'COLLADA', glb: 'glTF', gltf: 'glTF', stl: 'STL', fbx: 'FBX', '3ds': '3DS'
-  };
-  // 브라우저가 직접 읽을 수 없는 원본 형식과 내보내기 방법
+  // 받는 형식: Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC(.ifc). .rvt와 .dwg는 아래 안내를 보여 준다
+  const FORMATS = { '3dm': 'Rhino 3DM', skp: 'SketchUp SKP', ifc: 'IFC(Revit 내보내기)' };
+  // 아직 직접 읽지 못하는 형식과 그때 할 일
   const EXPORT_GUIDE = {
-    rvt: { app: 'Revit', steps: ['Revit에서 3D 뷰를 엽니다.', '파일 > 내보내기 > IFC를 고릅니다.', 'IFC2x3 Coordination View 2.0(기본값)으로 저장합니다.', '저장한 .ifc 파일을 여기에 올립니다.'] },
+    rvt: { app: 'Revit', steps: ['Revit 파일(.rvt)을 브라우저에서 직접 읽는 기능은 준비 중입니다. 그때까지는 IFC로 내보내 올려 주세요.', 'Revit에서 3D 뷰를 엽니다.', '파일 > 내보내기 > IFC를 고릅니다.', 'IFC2x3 Coordination View 2.0(기본값)으로 저장합니다.', '저장한 .ifc 파일을 여기에 올립니다.'] },
     rfa: { app: 'Revit 패밀리', steps: ['패밀리 파일은 건물 모델이 아닙니다. 프로젝트(.rvt)를 열어 파일 > 내보내기 > IFC로 저장한 뒤 올려 주세요.'] },
-    skp: { app: 'SketchUp', steps: ['검토할 건물만 남기고 주변 대지·나무는 숨깁니다.', '파일 > 내보내기 > 3D 모델을 고릅니다.', '형식은 COLLADA(.dae)나 glTF(.glb)를 권합니다. Pro 버전이면 IFC도 됩니다.', '저장한 파일을 여기에 올립니다.'] },
+    dwg: { app: 'AutoCAD', steps: ['AutoCAD 파일(.dwg)을 직접 읽는 기능은 준비 중입니다.', '그때까지는 Rhino에서 DWG를 열어 .3dm으로 저장하거나, SketchUp으로 가져와 .skp로 저장해 올려 주세요.'] },
+    dxf: { app: 'DXF', steps: ['DXF 대신 Rhino(.3dm)나 SketchUp(.skp) 파일로 저장해 올려 주세요.'] },
+    obj: { app: 'OBJ', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
+    dae: { app: 'COLLADA', steps: ['SketchUp 파일은 이제 .skp를 그대로 읽습니다. 내보내지 말고 .skp를 올려 주세요.'] },
+    glb: { app: 'glTF', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
+    gltf: { app: 'glTF', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
     pln: { app: 'ArchiCAD', steps: ['파일 > 다른 이름으로 저장에서 형식을 IFC로 고릅니다.', '저장한 .ifc 파일을 여기에 올립니다.'] },
-    dwg: { app: 'AutoCAD', steps: ['DWG는 층·부재 정보를 읽기 어렵습니다. Rhino나 SketchUp으로 불러와 3DM·DAE로 저장하거나, Revit에서 IFC로 내보내 주세요.'] },
-    dxf: { app: 'DXF', steps: ['DXF 대신 3DM, DAE, OBJ, IFC 가운데 하나로 내보내 주세요.'] },
-    max: { app: '3ds Max', steps: ['파일 > 내보내기에서 FBX나 OBJ로 저장한 뒤 올려 주세요.'] },
-    blend: { app: 'Blender', steps: ['파일 > 내보내기에서 glTF(.glb)로 저장한 뒤 올려 주세요.'] },
     gh: { app: 'Grasshopper', steps: ['결과 형상을 Rhino로 굽고(Bake) .3dm으로 저장한 뒤 올려 주세요.'] }
   };
 
@@ -133,6 +133,53 @@
       objects.push({ name: names.join(' / ') || 'mesh', layer: (mat && mat.name) || (top !== m ? top.name : '') || '', cat: null, pos });
     });
     return objects;
+  }
+
+  // ───────── SketchUp SKP ─────────
+  // openskp가 만든 장면(미터, Y축이 위, 삼각형 목록)을 그룹·컴포넌트 배치마다 한 객체로 묶는다.
+  // 태그(레이어)가 꺼진 것은 뺀다. 그룹에 넣지 않은 낱면은 태그별로 모은 뒤 떨어진 덩어리로 나눈다.
+  function readSkp(O, bytes) {
+    const skp = O.SkpFile.fromBuffer(bytes), raw = skp.parse();
+    // 컴포넌트가 겹겹이 놓여 면 수가 폭증하는 파일은 펼치기 전에 걸러 낸다(탭이 멈추는 것을 막는다)
+    const memo = new Map();
+    const faces = (def, depth) => {
+      if (!def || depth > 60) return 0;
+      if (memo.has(def)) return memo.get(def);
+      let n = def.faces ? def.faces.length : 0; memo.set(def, n);
+      for (const it of def.instances || []) { n += faces(raw.definitions.get(it.refIdx), depth + 1); if (n > 1e7) break; }
+      memo.set(def, n); return n;
+    };
+    const est = faces(raw.root, 0);
+    if (est > 2000000) throw new Error('면이 약 ' + Math.round(est / 10000) + '만 개로 너무 많습니다. 가구·나무·주변 건물을 지우거나 숨긴 뒤 다시 저장해 주세요');
+    const scene = skp.buildScene({ includeCurveSets: false }), idx = scene.meshIndex || {}, hidden = scene.layerHidden || {};
+    const groups = new Map(), warnings = [];
+    let skipped = 0;
+    for (const pr of scene.glbPrimitives || []) {
+      const meta = idx[pr.geomName] || {}, layer = meta.layer || '';
+      if (hidden[layer]) { skipped++; continue; }
+      const p = pr.positions, o = pr.origin || [0, 0, 0], ix = pr.indices, n = ix ? ix.length : p.length / 3;
+      if (!p || n < 3) continue;
+      const path = String(meta.path || 'ROOT'), loose = path === 'ROOT';
+      const key = loose ? 'ROOT|' + layer : path + '|' + (meta.positionMm || []).join(',') + '|' + layer;
+      let g = groups.get(key);
+      if (!g) { g = { name: loose ? (layer || '낱면') : path.replace(/^ROOT \/ /, ''), layer, loose, chunks: [], len: 0 }; groups.set(key, g); }
+      const out = new Float32Array((n - (n % 3)) * 3);
+      for (let i = 0; i < out.length / 3; i++) { const k = ix ? ix[i] : i; out[i * 3] = p[k * 3] + o[0]; out[i * 3 + 1] = p[k * 3 + 1] + o[1]; out[i * 3 + 2] = p[k * 3 + 2] + o[2]; }
+      g.chunks.push(out); g.len += out.length;
+    }
+    const objects = [];
+    for (const g of groups.values()) {
+      const pos = new Float32Array(g.len); let at = 0;
+      for (const c of g.chunks) { pos.set(c, at); at += c.length; }
+      if (g.loose) {
+        const parts = splitComponents(pos);
+        if (parts && parts.length > 1 && parts.length <= 4000) { parts.forEach((q, i) => objects.push({ name: g.name + ' #' + (i + 1), layer: g.layer, cat: null, pos: q })); continue; }
+      }
+      objects.push({ name: g.name, layer: g.layer, cat: null, pos });
+    }
+    if (skipped) warnings.push('꺼져 있는 태그의 형상 ' + skipped + '개는 읽지 않았습니다.');
+    if (scene.unreadRootEntities) warnings.push('읽지 못한 개체가 ' + scene.unreadRootEntities + '개 있습니다.');
+    return { objects, warnings, version: String(raw.version || '') };
   }
 
   // ───────── Rhino 3DM ─────────
@@ -366,7 +413,7 @@
     const ext = extOf(file.name);
     const tick = async (p, msg) => { if (onProgress) onProgress(p, msg); await new Promise((r) => setTimeout(r, 0)); };
     if (EXPORT_GUIDE[ext]) { const e = new Error('guide'); e.guide = EXPORT_GUIDE[ext]; e.ext = ext; throw e; }
-    if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 읽을 수 없습니다. IFC, 3DM, OBJ, DAE, GLB, STL, FBX 가운데 하나로 내보내 주세요.');
+    if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 받지 않습니다. Rhino(.3dm), SketchUp(.skp), 또는 Revit에서 내보낸 IFC(.ifc) 파일을 올려 주세요.');
     const model = { name: file.name, format: FORMATS[ext], ext, objects: [], storeys: null, warnings: [], materialHint: null, unitScale: 1, up: 'y', unitKnown: true };
     await tick(0.02, '파일 읽는 중');
     if (ext === 'ifc') {
@@ -381,39 +428,21 @@
       await tick(0.1, 'Rhino 읽기 모듈 준비');
       let rhino;
       try { rhino = await getRhino(); } catch (e) {
-        throw new Error('이 화면에서는 Rhino 읽기 모듈을 불러올 수 없습니다. Rhino에서 파일 > 선택 개체 내보내기로 OBJ나 glTF(.glb)를 만들어 올려 주세요.');
+        throw new Error('Rhino 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.');
       }
       await tick(0.3, '3DM 형상 변환');
       const r = read3dm(rhino, new Uint8Array(await file.arrayBuffer()));
       model.objects = r.objects; model.warnings = r.warnings;
       model.unitScale = 1; scaleBy(model, r.scale); setUp(model, 'z');
-    } else if (ext === 'obj') {
-      model.objects = parseOBJ(await file.text());
-      model.unitKnown = false;
-    } else if (ext === 'stl') {
-      model.objects = parseSTL(await file.arrayBuffer());
-      model.unitKnown = false; setUp(model, 'z');
-    } else {
-      await tick(0.1, '읽기 모듈 준비');
-      if (ext === 'dae') {
-        await loadScript(THREE_PKG + 'examples/js/loaders/ColladaLoader.js');
-        const res = new THREE.ColladaLoader().parse(await file.text(), '');
-        model.objects = fromScene(res.scene);
-      } else if (ext === 'glb' || ext === 'gltf') {
-        await loadScript(THREE_PKG + 'examples/js/loaders/GLTFLoader.js');
-        const buf = await file.arrayBuffer();
-        const gltf = await new Promise((res, rej) => new THREE.GLTFLoader().parse(buf, '', res, (e) => rej(new Error(ext === 'gltf' ? '.gltf는 별도 .bin 파일이 필요해 읽지 못했습니다. 한 파일로 묶인 .glb로 내보내 주세요.' : 'glTF 파일을 읽지 못했습니다.'))));
-        model.objects = fromScene(gltf.scene);
-      } else if (ext === 'fbx') {
-        await loadScript(THREE_PKG + 'examples/js/libs/fflate.min.js');
-        await loadScript(THREE_PKG + 'examples/js/loaders/FBXLoader.js');
-        model.objects = fromScene(new THREE.FBXLoader().parse(await file.arrayBuffer(), ''));
-        model.unitKnown = false;
-      } else if (ext === '3ds') {
-        await loadScript(THREE_PKG + 'examples/js/loaders/TDSLoader.js');
-        model.objects = fromScene(new THREE.TDSLoader().parse(await file.arrayBuffer(), ''));
-        model.unitKnown = false; setUp(model, 'z');
+    } else if (ext === 'skp') {
+      await tick(0.1, 'SketchUp 읽기 모듈 준비');
+      if (!root.OpenSkp) await loadScript('js/vendor/openskp.js');
+      await tick(0.3, 'SKP 형상 변환');
+      let r;
+      try { r = readSkp(root.OpenSkp, new Uint8Array(await file.arrayBuffer())); } catch (e) {
+        throw new Error('SketchUp 파일을 읽지 못했습니다. SketchUp에서 다시 저장한 뒤 올려 보세요. (' + String(e && e.message || e).slice(0, 80) + ')');
       }
+      model.objects = r.objects; model.warnings = r.warnings;
     }
     model.objects = model.objects.filter((o) => o.pos && o.pos.length >= 9);
     if (!model.objects.length) throw new Error('파일에서 3D 형상을 찾지 못했습니다. 메시나 솔리드가 들어 있는지 확인하세요.');
@@ -434,7 +463,7 @@
     return model;
   }
 
-  const api = { load, setUnit, setUp, FORMATS, EXPORT_GUIDE, extOf, parseOBJ, parseSTL, read3dm, splitComponents, extent, tri2d };
+  const api = { load, setUnit, setUp, FORMATS, EXPORT_GUIDE, extOf, parseOBJ, parseSTL, read3dm, readSkp, splitComponents, extent, tri2d };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BimLoaders = api;
 })(typeof self !== 'undefined' ? self : this);
