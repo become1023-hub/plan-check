@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>건축계획안 시공 검토</title>
+<meta name="claude:search" content="건축학과 학생이 완성한 건축계획안의 3D 모델(IFC, Rhino 3DM, OBJ, DAE, glTF 등)을 올리면 건축 법규, 대지 조건(건폐율·용적률·건축선·일조), 구조 가능성, 시공성과 공정, 공사비 구성, 절감 대안, 위험을 개략 검토해 주는 도구입니다. 왼쪽에 3D 보기와 공정 재생, 오른쪽에 판정 카드와 그래프가 있는 도면 표제란 풍의 화면입니다. BIM 4D·5D 시공 시뮬레이터, 건축 구조·공사비 검토기라고도 부를 수 있습니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@600;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* 도면 표제란과 청사진 잉크에서 가져온 차분한 도구 화면. 왼쪽 3D, 오른쪽 검토 패널. */
+:root{
+  --paper:#eef1f5; --surface:#ffffff; --sunk:#f5f7fa; --ink:#16202e; --ink-2:#526078; --line:#d3dae5;
+  --accent:#1f55d6; --accent-soft:#e4ecfc;
+  --ok:#0b7a25; --ok-mark:#0aac23; --ok-bg:#e6f5ea; --warn:#8f5600; --warn-mark:#fbb315; --warn-bg:#fdf1d7; --bad:#b82a2b; --bad-mark:#dc3c3d; --bad-bg:#fbe6e6;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s-ind:#8f9aac; --s-esc:#c5ccd8;
+  --display:"Gothic A1","IBM Plex Sans KR",system-ui,sans-serif; --body:"IBM Plex Sans KR",system-ui,-apple-system,"Malgun Gothic",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+  --paper:#0b111a; --surface:#141d2b; --sunk:#101824; --ink:#e7ecf4; --ink-2:#98a6bc; --line:#293447;
+  --accent:#7aa2ff; --accent-soft:#1a2a4b;
+  --ok:#4fd36b; --ok-mark:#0aac23; --ok-bg:#12301c; --warn:#fbb315; --warn-mark:#fbb315; --warn-bg:#3a2c0a; --bad:#f47f80; --bad-mark:#dc3c3d; --bad-bg:#3a1719;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s-ind:#66738a; --s-esc:#3b475a;}}
+:root[data-theme="dark"]{color-scheme:dark;
+  --paper:#0b111a; --surface:#141d2b; --sunk:#101824; --ink:#e7ecf4; --ink-2:#98a6bc; --line:#293447;
+  --accent:#7aa2ff; --accent-soft:#1a2a4b;
+  --ok:#4fd36b; --ok-mark:#0aac23; --ok-bg:#12301c; --warn:#fbb315; --warn-mark:#fbb315; --warn-bg:#3a2c0a; --bad:#f47f80; --bad-mark:#dc3c3d; --bad-bg:#3a1719;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s-ind:#66738a; --s-esc:#3b475a;}
+html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-webkit-font-smoothing:antialiased}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="app">
+  <header class="tb">
+    <div class="tb-name">
+      <span class="tb-kicker">건축계획안 시공 검토</span>
+      <h1 id="tbProject">예시 계획안 · 도서관</h1>
+    </div>
+    <dl class="tb-cells">
+      <div><dt>용도</dt><dd id="tbUse">도서관</dd></div>
+      <div><dt>구조</dt><dd id="tbSys">RC 라멘</dd></div>
+      <div><dt>규모</dt><dd id="tbSize">B2 / 8F</dd></div>
+      <div><dt>연면적</dt><dd id="tbGfa">–</dd></div>
+      <div><dt>모델</dt><dd id="tbFile"><span class="tag">예시</span></dd></div>
+    </dl>
+    <div class="tb-actions">
+      <button type="button" class="btn btn-primary" id="btnOpen">모델 파일 열기</button>
+      <input type="file" id="fileInput" hidden accept=".ifc,.3dm,.obj,.dae,.glb,.gltf,.stl,.fbx,.3ds,.rvt,.skp,.rfa,.pln,.dwg">
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage" aria-label="3D 보기">
+      <div class="vp" id="viewport">
+        <div class="vp-msg" id="vpMsg" hidden></div>
+        <div class="vp-drop" id="vpDrop" hidden>여기에 놓으면 모델을 읽습니다</div>
+        <ul class="vp-legend" id="vpLegend"></ul>
+        <button type="button" class="btn btn-ghost vp-fit" id="btnFit">전체 보기</button>
+      </div>
+      <div class="tl">
+        <button type="button" class="btn" id="tlPlay" aria-label="공정 재생">▶ 공정 재생</button>
+        <input type="range" id="tlRange" min="0" max="1000" value="1000" step="1" aria-label="공정 시점">
+        <div class="tl-read"><strong id="tlDate">준공</strong><span id="tlTask">전체 완성 상태</span></div>
+      </div>
+    </section>
+
+    <section class="panel" id="panel">
+      <div class="verdicts" id="verdicts"></div>
+      <nav class="tabs" id="tabs" aria-label="검토 영역">
+        <a href="#plan" data-tab="plan"><span>01</span>계획안</a>
+        <a href="#law" data-tab="law"><span>02</span>법규</a>
+        <a href="#site" data-tab="site"><span>03</span>대지 분석</a>
+        <a href="#structure" data-tab="structure"><span>04</span>구조</a>
+        <a href="#build" data-tab="build"><span>05</span>시공·공정</a>
+        <a href="#cost" data-tab="cost"><span>06</span>공사비</a>
+        <a href="#saving" data-tab="saving"><span>07</span>절감</a>
+        <a href="#risk" data-tab="risk"><span>08</span>위험</a>
+      </nav>
+
+      <div class="tab" id="tab-plan">
+        <div class="drop" id="dropZone">
+          <div>
+            <h2>계획안 모델 올리기</h2>
+            <p>IFC, Rhino 3DM, OBJ, DAE, glTF(.glb), STL, FBX 파일을 읽습니다. 파일은 이 브라우저 안에서만 처리되고 어디에도 전송되지 않습니다.</p>
+          </div>
+          <div class="drop-actions">
+            <button type="button" class="btn btn-primary" id="btnOpen2">파일 고르기</button>
+            <button type="button" class="btn" id="btnSample">예시 계획안 보기</button>
+          </div>
+        </div>
+        <div id="loadError"></div>
+        <details class="fold">
+          <summary>프로그램별로 어떻게 내보내나요</summary>
+          <table class="tbl tbl-guide">
+            <tbody>
+              <tr><th>Revit</th><td>.rvt는 브라우저가 읽을 수 없는 비공개 형식입니다. <b>파일 &gt; 내보내기 &gt; IFC</b>로 저장한 .ifc를 올리세요. 벽·기둥·보·슬래브 구분과 층 정보가 그대로 넘어와 가장 정확합니다.</td></tr>
+              <tr><th>Rhino</th><td><b>.3dm을 그대로</b> 올리세요. 음영(Shaded) 뷰로 본 뒤 저장해야 메시가 함께 저장됩니다. 레이어 이름에 기둥·보·슬래브·벽·외장 같은 낱말이 있으면 자동으로 분류합니다.</td></tr>
+              <tr><th>SketchUp</th><td>.skp도 비공개 형식입니다. <b>파일 &gt; 내보내기 &gt; 3D 모델</b>에서 COLLADA(.dae)나 glTF(.glb)로 저장하세요. 부재를 그룹·컴포넌트로 묶어 두면 부재별로 인식합니다.</td></tr>
+              <tr><th>ArchiCAD</th><td><b>다른 이름으로 저장 &gt; IFC</b>로 저장하세요.</td></tr>
+              <tr><th>공통</th><td>검토할 건물만 남기고 주변 건물·지형·나무·가구는 숨기거나 지운 뒤 내보내세요. 매스만 있는 모델도 읽지만, 기둥과 슬래브가 있어야 스팬·전이·캔틸레버를 판정할 수 있습니다.</td></tr>
+            </tbody>
+          </table>
+        </details>
+
+        <div id="unitBox"></div>
+        <div id="modelNote"></div>
+
+        <h3 class="sec">검토 조건</h3>
+        <p class="hint">모델 파일에는 없는 정보입니다. 계획안에 맞게 골라 주세요.</p>
+        <form class="form" id="condForm" autocomplete="off">
+          <label>용도<select id="f-use"></select></label>
+          <label>구조 형식<select id="f-system"></select></label>
+          <label>외장<select id="f-envelope"></select></label>
+          <label>내부 마감 수준<select id="f-grade"></select></label>
+          <label>대지 여건<select id="f-site"></select></label>
+          <label>지반<select id="f-soil"></select></label>
+          <label>착공 시기<input type="month" id="f-start" min="2026-12" max="2040-12"></label>
+          <div class="checks-inline">
+            <label class="chk"><input type="checkbox" id="f-adjacent">인접 건물이 5 m 안에 있음</label>
+            <label class="chk"><input type="checkbox" id="f-water">지하수위가 높음</label>
+          </div>
+        </form>
+
+        <h3 class="sec">모델에서 읽은 값</h3>
+        <p class="hint" id="factsHint">자동으로 읽은 값이 실제 계획과 다르면 오른쪽 칸에 직접 적으세요. 비워 두면 자동 값을 씁니다.</p>
+        <div id="factsTable"></div>
+        <details class="fold" id="floorsFold"><summary>층별 층고와 면적</summary><div id="floorsTable"></div></details>
+
+        <h3 class="sec">요소 분류</h3>
+        <p class="hint">레이어나 요소 유형마다 어떤 부재로 볼지 정합니다. 주변 대지나 가구는 제외로 바꾸세요.</p>
+        <div id="layersTable"></div>
+      </div>
+
+      <div class="tab" id="tab-law" hidden>
+        <p class="lead" id="lawLead"></p>
+        <h3 class="sec">건물 조건</h3>
+        <p class="hint">피난과 방화 규정을 판정하는 데 쓰는 값입니다. 용도지역, 건폐율, 일조처럼 대지에 딸린 규정은 대지 분석 탭에서 봅니다.</p>
+        <form class="form" id="lawForm" autocomplete="off">
+          <label>계획한 직통계단 수<span><input type="number" data-law="stairs" id="l-stairs" min="0" step="1"><span class="u">개</span></span></label>
+          <div class="checks-inline">
+            <label class="chk"><input type="checkbox" data-law="sprinkler" id="l-sprinkler">스프링클러 설치</label>
+            <label class="chk"><input type="checkbox" data-law="pilotis" id="l-pilotis">1층이 필로티 형식</label>
+          </div>
+        </form>
+        <div id="lawOut"></div>
+      </div>
+      <div class="tab" id="tab-site" hidden>
+        <p class="lead" id="siteLead"></p>
+        <h3 class="sec">대지 조건</h3>
+        <p class="hint" id="lawHint"></p>
+        <form class="form" id="siteForm" autocomplete="off">
+          <label>용도지역<select data-law="zone" id="l-zone"></select></label>
+          <label>건폐율·용적률 기준<select data-law="ord" id="l-ord"><option value="law">법령 상한(조례 미반영)</option><option value="seoul">서울특별시 조례</option><option value="custom">조례 값 직접 입력</option></select></label>
+          <label class="l-custom">조례 건폐율<span><input type="number" data-law="bcr" id="l-bcr" min="0" step="1"><span class="u">%</span></span></label>
+          <label class="l-custom">조례 용적률<span><input type="number" data-law="far" id="l-far" min="0" step="1"><span class="u">%</span></span></label>
+          <label>대지 경계<select data-law="siteMode" id="l-siteMode"><option value="auto">모델 파일에서 읽기</option><option value="rect">치수로 입력(직사각형)</option></select></label>
+          <label class="l-rect">대지 가로(건물 긴 변 방향)<span><input type="number" data-law="rectW" id="l-rectW" min="0" step="0.5"><span class="u">m</span></span></label>
+          <label class="l-rect">대지 세로<span><input type="number" data-law="rectD" id="l-rectD" min="0" step="0.5"><span class="u">m</span></span></label>
+          <label class="l-rect">북쪽 경계에서 건물까지<span><input type="number" data-law="offN" id="l-offN" min="0" step="0.1" placeholder="가운데"><span class="u">m</span></span></label>
+          <label class="l-rect">서쪽 경계에서 건물까지<span><input type="number" data-law="offW" id="l-offW" min="0" step="0.1" placeholder="가운데"><span class="u">m</span></span></label>
+          <label>대지면적(지적 면적을 알 때)<span><input type="number" data-law="siteArea" id="l-siteArea" min="0" step="1" placeholder="경계에서 계산"><span class="u">㎡</span></span></label>
+          <label>정북 방향(도면 위쪽에서 시계 방향)<span><input type="number" data-law="north" id="l-north" min="-180" max="360" step="1" placeholder="0"><span class="u">°</span></span></label>
+          <label>건축선에서 띄울 거리(조례)<span><input type="number" data-law="sbRoad" id="l-sbRoad" min="0" max="6" step="0.1" placeholder="법령 하한"><span class="u">m</span></span></label>
+          <label>인접 대지경계선에서 띄울 거리(조례)<span><input type="number" data-law="sbLot" id="l-sbLot" min="0" max="6" step="0.1" placeholder="법령 하한"><span class="u">m</span></span></label>
+          <label>가로구역별 최고높이<span><input type="number" data-law="hStreet" id="l-hStreet" min="0" step="0.5" placeholder="지정 없음"><span class="u">m</span></span></label>
+          <label>계획한 주차 대수<span><input type="number" data-law="park" id="l-park" min="0" step="1"><span class="u">대</span></span></label>
+          <label>계획한 조경면적<span><input type="number" data-law="land" id="l-land" min="0" step="1"><span class="u">㎡</span></span></label>
+          <div class="checks-inline">
+            <label class="chk"><input type="checkbox" data-law="northRes" id="l-northRes">정북 쪽 인접 대지도 전용·일반주거지역</label>
+            <label class="chk"><input type="checkbox" data-law="dup" id="l-dup">지구단위계획구역 안</label>
+          </div>
+          <label class="l-dup">지구단위계획 건폐율<span><input type="number" data-law="dupBcr" id="l-dupBcr" min="0" step="1"><span class="u">%</span></span></label>
+          <label class="l-dup">지구단위계획 용적률<span><input type="number" data-law="dupFar" id="l-dupFar" min="0" step="1"><span class="u">%</span></span></label>
+          <label class="l-dup">지구단위계획 최고높이<span><input type="number" data-law="dupH" id="l-dupH" min="0" step="0.5"><span class="u">m</span></span></label>
+          <h4 class="form-h">겹쳐 지정된 지역·지구 <small>토지이용계획확인서에 나오는 것을 고르세요</small></h4>
+          <div class="checks-inline">
+            <label class="chk"><input type="checkbox" data-law="dzFire" id="l-dzFire">방화지구</label>
+            <label class="chk"><input type="checkbox" data-law="dzAlt" id="l-dzAlt">고도지구</label>
+            <label class="chk"><input type="checkbox" data-law="dzView" id="l-dzView">경관지구</label>
+            <label class="chk"><input type="checkbox" data-law="dzPrevent" id="l-dzPrevent">방재지구</label>
+            <label class="chk"><input type="checkbox" data-law="dzProtect" id="l-dzProtect">보호지구</label>
+            <label class="chk"><input type="checkbox" data-law="dzRestrict" id="l-dzRestrict">특정용도제한지구</label>
+            <label class="chk"><input type="checkbox" data-law="dzHeritage" id="l-dzHeritage">역사문화환경 보존지역</label>
+            <label class="chk"><input type="checkbox" data-law="dzAir" id="l-dzAir">비행안전구역·장애물 제한표면</label>
+            <label class="chk"><input type="checkbox" data-law="dzGb" id="l-dzGb">개발제한구역</label>
+          </div>
+          <label>교육환경보호구역<select data-law="dzEdu" id="l-dzEdu"><option value="">해당 없음</option><option value="rel">상대보호구역(학교 경계에서 200 m)</option><option value="abs">절대보호구역(출입문에서 50 m)</option></select></label>
+          <label class="l-alt">고도지구 최고높이<span><input type="number" data-law="altH" id="l-altH" min="0" step="0.5"><span class="u">m</span></span></label>
+          <label class="l-air">비행안전 제한 높이<span><input type="number" data-law="airH" id="l-airH" min="0" step="0.5"><span class="u">m</span></span></label>
+        </form>
+        <h3 class="sec">대지 경계와 도로</h3>
+        <p class="hint" id="siteGeoHint"></p>
+        <div id="sitePlan"></div>
+        <div id="siteEdges"></div>
+        <h3 class="sec">대지 위치 지도</h3>
+        <p class="hint" id="mapHint">주소를 찾아 실제 지도 위에 대지 경계와 건물 윤곽을 겹쳐 봅니다. 지도는 연결해 둔 Mapbox 커넥터로 불러오며, 검색어는 Mapbox로 전송됩니다. 지적도와 용도지역은 나오지 않습니다.</p>
+        <div class="card" id="mapCard">
+          <form class="map-search" id="mapSearch" autocomplete="off">
+            <label class="sr" for="mapQ">주소나 장소 이름</label>
+            <input type="search" id="mapQ" placeholder="도로명 주소나 가까운 건물 이름" maxlength="120">
+            <button type="submit" class="btn" id="mapGo">찾기</button>
+          </form>
+          <ul class="map-results" id="mapResults" hidden></ul>
+          <p class="map-msg" id="mapMsg" role="status" hidden></p>
+          <div class="map-view" id="mapView" hidden>
+            <img id="mapImg" alt="대지 주변 지도" width="640" height="460">
+            <svg id="mapOver" viewBox="0 0 640 460" role="img" aria-label="지도 위에 겹친 대지 경계와 건물 윤곽"></svg>
+          </div>
+          <div class="map-tools" id="mapTools" hidden>
+            <span class="grp"><button type="button" data-map="zout" aria-label="축소">−</button><b id="mapZoom"></b><button type="button" data-map="zin" aria-label="확대">+</button></span>
+            <span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button></span>
+            <span class="grp"><span class="lab">대지 옮기기</span><button type="button" data-map="w" aria-label="서쪽으로">←</button><button type="button" data-map="n" aria-label="북쪽으로">↑</button><button type="button" data-map="s" aria-label="남쪽으로">↓</button><button type="button" data-map="e" aria-label="동쪽으로">→</button><button type="button" data-map="reset">가운데로</button></span>
+          </div>
+          <p class="cap" id="mapCap"></p>
+        </div>
+        <div id="siteOut"></div>
+      </div>
+      <div class="tab" id="tab-structure" hidden></div>
+      <div class="tab" id="tab-build" hidden></div>
+      <div class="tab" id="tab-cost" hidden>
+        <div id="costOut"></div>
+        <h3 class="sec">공사비 가정</h3>
+        <p class="hint">간접비 요율과 물가상승률을 바꾸면 바로 다시 계산합니다.</p>
+        <form class="form form-rates" id="rateForm" autocomplete="off">
+          <label>가설·공통비 고정분 <span class="u">%</span><input type="number" id="r-rFix" min="0" max="20" step="0.5"></label>
+          <label>현장관리비 <span class="u">%/월</span><input type="number" id="r-rMon" min="0" max="1" step="0.01"></label>
+          <label>일반관리비·이윤 <span class="u">%</span><input type="number" id="r-rOH" min="0" max="30" step="0.5"></label>
+          <label>예비비 <span class="u">%</span><input type="number" id="r-rCont" min="0" max="30" step="0.5"></label>
+          <label>물가상승률 <span class="u">%/년</span><input type="number" id="r-rEsc" min="0" max="15" step="0.1"></label>
+          <label>직접비 단가 보정 <span class="u">%</span><input type="number" id="r-adj" min="-50" max="100" step="1"></label>
+        </form>
+      </div>
+      <div class="tab" id="tab-saving" hidden></div>
+      <div class="tab" id="tab-risk" hidden></div>
+
+      <footer class="foot">
+        <p>모든 판정과 금액은 공개 자료와 경험식에 기반한 개략 검토입니다. 구조 계산, 견적, 인허가 검토를 대신하지 않으며 실제와 다를 수 있습니다. 공사비는 2026년 말 가격 기준, 부가세 별도입니다.</p>
+        <p class="src">단가 수준을 맞추는 데 참고한 자료:
+          <a href="https://kbmaeil.com/article/20260914500234" target="_blank" rel="noopener">기본형건축비 2026년 9월 고시 보도</a> ·
+          <a href="https://www.fnnews.com/news/202604140845073282" target="_blank" rel="noopener">제주도 공공건축물 공사비 분석 보도</a> ·
+          <a href="https://eiec.kdi.re.kr/policy/materialView.do?num=275094" target="_blank" rel="noopener">2026년 적용 표준시장단가 공고</a> ·
+          <a href="https://dealsite.co.kr/articles/166975" target="_blank" rel="noopener">서울 재건축 공사비 보도</a>
+        </p>
+      </footer>
+    </section>
+  </main>
+</div>
+<div class="tip" id="tip" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script src="js/config.js"></script>
+<script src="js/data.js"></script>
+<script src="js/lawdata.js"></script>
+<script src="js/law.js"></script>
+<script src="js/site.js"></script>
+<script src="js/model.js"></script>
+<script src="js/mech.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/ifc.js"></script>
+<script src="js/loaders.js"></script>
+<script src="js/viewer.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/sitemap.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>

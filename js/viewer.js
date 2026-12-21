@@ -1,0 +1,343 @@
+/* viewer.js — 3D 보기와 공정 재생(4D). three.js r147 전역(THREE)을 쓴다. */
+(function (root) {
+  'use strict';
+  const D = root.BimData;
+  const V = {};
+  let host, renderer, scene, camera, controls, labelLayer;
+  let groups = [], lines = [], labels = [], grid = null;
+  let dirty = true, ready = false, mass = false, clip = null, bounds = null;
+  let lastModel = null, lastFacts = null;
+
+  const PAL = {
+    light: { bg: 0xe9edf3, grid: 0xc3cbd8, grid2: 0xd9dee7, active: 0xf47230, bad: 0xdc3c3d, edge: 0x1b2636,
+      cat: { column: 0x2f4a6d, beam: 0x4a6a94, slab: 0xc3ccd9, wall: 0x8f9bad, roof: 0xa3aebd, found: 0x756f66, stair: 0xa9b2bf, env: 0x7fb7c9, other: 0xd2d7df, mass: 0xaeb8c6 } },
+    dark: { bg: 0x0c121c, grid: 0x2a3649, grid2: 0x1a2332, active: 0xf47230, bad: 0xf0696a, edge: 0x05080d,
+      cat: { column: 0x8fb0de, beam: 0x6f93c7, slab: 0x4a566a, wall: 0x66738a, roof: 0x58647a, found: 0x8a8172, stair: 0x5d6980, env: 0x4f9db5, other: 0x3d4759, mass: 0x5a667c } }
+  };
+  function theme() {
+    const t = document.documentElement.getAttribute('data-theme');
+    if (t === 'dark' || t === 'light') return t;
+    return root.matchMedia && root.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  const pal = () => PAL[theme()];
+
+  V.init = function (el) {
+    host = el;
+    if (!root.THREE) return false;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
+    } catch (e) { return false; }
+    renderer.setPixelRatio(Math.min(2, root.devicePixelRatio || 1));
+    renderer.localClippingEnabled = true;
+    host.appendChild(renderer.domElement);
+    labelLayer = document.createElement('div');
+    labelLayer.className = 'vp-labels';
+    host.appendChild(labelLayer);
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(32, 1, 0.5, 5000);
+    camera.position.set(60, 45, 80);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a94a6, 0.82));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.55);
+    sun.position.set(0.6, 1, 0.45);
+    scene.add(sun);
+    if (THREE.OrbitControls) {
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = false;
+      controls.addEventListener('change', () => { dirty = true; });
+    }
+    clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
+    const ro = new ResizeObserver(() => resize());
+    ro.observe(host);
+    resize();
+    const mo = new MutationObserver(() => V.retheme());
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    if (root.matchMedia) {
+      const mq = root.matchMedia('(prefers-color-scheme: dark)');
+      if (mq.addEventListener) mq.addEventListener('change', () => V.retheme());
+    }
+    ready = true;
+    (function loop() {
+      if (dirty) { dirty = false; renderer.render(scene, camera); placeLabels(); }
+      requestAnimationFrame(loop);
+    })();
+    return true;
+  };
+
+  function resize() {
+    if (!renderer) return;
+    const w = Math.max(50, host.clientWidth), h = Math.max(50, host.clientHeight);
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    dirty = true;
+  }
+
+  function clear() {
+    for (const g of groups) { scene.remove(g.mesh); g.mesh.geometry.dispose(); g.mesh.material.dispose(); if (g.edges) { scene.remove(g.edges); g.edges.geometry.dispose(); g.edges.material.dispose(); } }
+    for (const l of lines) { scene.remove(l); l.geometry.dispose(); l.material.dispose(); }
+    if (grid) { scene.remove(grid); grid.geometry.dispose(); grid.material.dispose(); grid = null; }
+    groups = []; lines = []; labels = [];
+    if (labelLayer) labelLayer.innerHTML = '';
+  }
+
+  function material(cat, special) {
+    const p = pal();
+    const color = special === 'transfer' ? p.bad : p.cat[cat] != null ? p.cat[cat] : p.cat.other;
+    const m = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    if (cat === 'env') { m.transparent = true; m.opacity = 0.24; m.depthWrite = false; }
+    if (cat === 'mass') { m.clippingPlanes = [clip]; }
+    return m;
+  }
+
+  // 모델 → (분류, 층)별로 합친 메시
+  V.setModel = function (model, facts, keepView) {
+    if (!ready) return;
+    lastModel = model; lastFacts = facts;
+    clear();
+    const buckets = new Map();
+    let total = 0;
+    const b = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
+    for (const o of model.objects) {
+      if (o.c === 'exclude' || o.c === 'site' || !o.tris) continue;
+      const key = (o.transfer ? 'transfer' : o.c) + '|' + o.fi;
+      let bk = buckets.get(key);
+      if (!bk) buckets.set(key, bk = { cat: o.c, fi: o.fi, special: o.transfer ? 'transfer' : null, list: [], n: 0 });
+      bk.list.push(o); bk.n += o.tris * 9;
+      total += o.tris;
+      if (o.bb.x0 < b.x0) b.x0 = o.bb.x0; if (o.bb.x1 > b.x1) b.x1 = o.bb.x1;
+      if (o.bb.y0 < b.y0) b.y0 = o.bb.y0; if (o.bb.y1 > b.y1) b.y1 = o.bb.y1;
+      if (o.bb.z0 < b.z0) b.z0 = o.bb.z0; if (o.bb.z1 > b.z1) b.z1 = o.bb.z1;
+    }
+    if (!isFinite(b.x0)) { dirty = true; return; }
+    bounds = b;
+    mass = facts && facts.mode === 'mass';
+    const withEdges = total <= 160000;
+    for (const bk of buckets.values()) {
+      const pos = new Float32Array(bk.n), nor = new Float32Array(bk.n);
+      let k = 0;
+      for (const o of bk.list) { pos.set(o.pos.subarray(0, o.tris * 9), k); k += o.tris * 9; }
+      for (let i = 0; i < bk.n; i += 9) {
+        const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2];
+        const vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+        for (let j = 0; j < 9; j += 3) { nor[i + j] = nx; nor[i + j + 1] = ny; nor[i + j + 2] = nz; }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      const mesh = new THREE.Mesh(geo, material(bk.cat, bk.special));
+      mesh.renderOrder = bk.cat === 'env' ? 2 : 1;
+      scene.add(mesh);
+      const g = { cat: bk.cat, fi: bk.fi, special: bk.special, mesh, edges: null };
+      if (withEdges && bk.cat !== 'env') {
+        const eg = new THREE.EdgesGeometry(geo, 28);
+        const em = new THREE.LineBasicMaterial({ color: pal().edge, transparent: true, opacity: theme() === 'dark' ? 0.55 : 0.28 });
+        if (bk.cat === 'mass') em.clippingPlanes = [clip];
+        g.edges = new THREE.LineSegments(eg, em);
+        scene.add(g.edges);
+      }
+      groups.push(g);
+    }
+    // 지반면 격자
+    const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+    const size = Math.max(b.x1 - b.x0, b.z1 - b.z0) * 2.2;
+    const step = size > 400 ? 20 : size > 120 ? 10 : size > 40 ? 5 : 1;
+    const div = Math.max(4, Math.round(size / step));
+    grid = new THREE.GridHelper(div * step, div, pal().grid, pal().grid2);
+    grid.position.set(cx, (facts ? facts.gl : b.y0) - 0.02, cz);
+    grid.material.transparent = true; grid.material.opacity = 0.7;
+    scene.add(grid);
+    renderer.setClearColor(pal().bg, 1);
+    buildMarkers(facts);
+    if (!keepView) V.fit();
+    clip.constant = 1e6;
+    dirty = true;
+  };
+
+  function addLabel(text, pos, cls) {
+    const el = document.createElement('div');
+    el.className = 'vp-label ' + (cls || '');
+    el.textContent = text;
+    labelLayer.appendChild(el);
+    labels.push({ el, pos: new THREE.Vector3(pos[0], pos[1], pos[2]) });
+  }
+  function buildMarkers(facts) {
+    if (!facts) return;
+    for (const m of facts.markers || []) {
+      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...m.a), new THREE.Vector3(...m.b)]);
+      const mat = new THREE.LineBasicMaterial({ color: m.type === 'span' ? pal().bad : pal().active, depthTest: false, transparent: true });
+      const ln = new THREE.Line(geo, mat);
+      ln.renderOrder = 10;
+      scene.add(ln); lines.push(ln);
+      for (const p of [m.a, m.b]) {
+        const s = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.25, (bounds.y1 - bounds.y0) / 140), 10, 8), new THREE.MeshBasicMaterial({ color: mat.color, depthTest: false, transparent: true }));
+        s.position.set(p[0], p[1], p[2]); s.renderOrder = 10;
+        scene.add(s); lines.push(s);
+      }
+      addLabel(m.label, [(m.a[0] + m.b[0]) / 2, m.a[1], (m.a[2] + m.b[2]) / 2], m.type === 'span' ? 'is-bad' : 'is-warn');
+    }
+    const tr = (lastModel ? lastModel.objects : []).filter((o) => o.transfer && o.c !== 'exclude' && o.c !== 'site');
+    if (tr.length) {
+      const o = tr[0];
+      addLabel('받침 없는 기둥 ' + tr.length + '개', [(o.bb.x0 + o.bb.x1) / 2, o.bb.y0, (o.bb.z0 + o.bb.z1) / 2], 'is-bad');
+    }
+    // 층 레벨 표기(건물 한쪽 모서리)
+    const fl = facts.floors || [];
+    const stepN = Math.max(1, Math.ceil(fl.length / 10));
+    fl.forEach((f, i) => {
+      if (i % stepN && !(f.name === '1F')) return;
+      const dy = f.y0 - facts.gl;
+      addLabel('▽ ' + f.name + '  ' + (dy >= 0 ? '+' : '−') + Math.abs(dy).toFixed(1), [bounds.x0, f.y0, bounds.z1], 'is-level');
+    });
+  }
+  function placeLabels() {
+    if (!labels.length) return;
+    const w = host.clientWidth, h = host.clientHeight;
+    const v = new THREE.Vector3();
+    for (const l of labels) {
+      v.copy(l.pos).project(camera);
+      const vis = v.z > -1 && v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05;
+      l.el.style.display = vis ? '' : 'none';
+      if (vis) l.el.style.transform = 'translate(' + ((v.x * 0.5 + 0.5) * w).toFixed(1) + 'px,' + ((-v.y * 0.5 + 0.5) * h).toFixed(1) + 'px)';
+    }
+  }
+
+  V.fit = function () {
+    if (!bounds || !camera) return;
+    const b = bounds;
+    const c = new THREE.Vector3((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
+    const r = 0.5 * Math.hypot(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0);
+    const half = (camera.fov * Math.PI / 180) / 2;
+    const halfH = Math.atan(Math.tan(half) * Math.min(1, camera.aspect));
+    const dist = r / Math.sin(Math.min(half, halfH)) * 0.98;
+    const dir = new THREE.Vector3(-0.72, 0.5, 1).normalize();
+    camera.position.copy(c).addScaledVector(dir, dist);
+    camera.near = Math.max(0.1, dist / 200); camera.far = dist * 20;
+    camera.updateProjectionMatrix();
+    if (controls) { controls.target.copy(c); controls.update(); } else camera.lookAt(c);
+    dirty = true;
+  };
+
+  // 공정 재생: t(일) 시점에 지어진 부분만 보이고, 짓는 중인 부분은 강조
+  V.setTime = function (t, sc, facts) {
+    if (!ready || !sc || !facts) return;
+    const p = pal();
+    const all = t == null || t >= sc.total - 0.5;
+    const ftBy = new Map();
+    for (const ft of sc.floorTimes) ftBy.set(ft.i, ft);
+    const nFl = facts.floors.length;
+    const gi = facts.floors.findIndex((f) => !f.below);
+    const nA = Math.max(1, nFl - Math.max(0, gi));
+    const tk = {};
+    for (const k of sc.tasks) tk[k.id] = k;
+    const span = (fi, a, b) => { const k = clampN((fi - gi) / nA, 0, 1); const d = (b - a) / nA; return [a + k * (b - a), a + k * (b - a) + d]; };
+    for (const g of groups) {
+      let st = 0, en = 0;
+      if (g.cat === 'mass') { g.mesh.visible = true; if (g.edges) g.edges.visible = true; continue; }
+      if (g.cat === 'found' || g.fi < 0) { st = tk.found.start; en = tk.found.end; }
+      else if (g.cat === 'env') { const a = g.fi < gi ? [tk.sub ? tk.sub.start : sc.supStart, sc.supStart] : span(g.fi, sc.envStart, sc.envEnd); st = a[0]; en = a[1]; }
+      else if (g.cat === 'other') { const a = span(Math.max(g.fi, gi), sc.finStart, sc.finEnd); st = a[0]; en = a[1]; }
+      else {
+        const ft = ftBy.get(g.fi);
+        if (ft) { st = ft.start; en = ft.end; if (g.cat === 'slab' || g.cat === 'beam' || g.cat === 'roof') st = ft.start + (ft.end - ft.start) * 0.55; }
+        else { st = sc.frameEnd - 10; en = sc.frameEnd; }
+      }
+      const vis = all || t >= st;
+      const active = !all && t >= st && t < en;
+      g.mesh.visible = vis;
+      if (g.edges) g.edges.visible = vis;
+      const base = g.special === 'transfer' ? p.bad : (p.cat[g.cat] != null ? p.cat[g.cat] : p.cat.other);
+      g.mesh.material.color.setHex(active ? p.active : base);
+      if (g.cat === 'env') g.mesh.material.opacity = active ? 0.7 : 0.24;
+    }
+    if (mass && clip) {
+      if (all) clip.constant = 1e6;
+      else {
+        let y = facts.yMin - 0.01;
+        for (const ft of sc.floorTimes) {
+          const f = facts.floors[ft.i];
+          if (!f) continue;
+          if (t >= ft.end) y = Math.max(y, f.y1);
+          else if (t >= ft.start) y = Math.max(y, f.y0 + (f.y1 - f.y0) * (t - ft.start) / (ft.end - ft.start));
+        }
+        clip.constant = y;
+      }
+    }
+    for (const l of labels) l.el.style.opacity = all ? '' : '0.25';
+    for (const l of lines) l.visible = all;
+    dirty = true;
+  };
+  const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
+
+  V.retheme = function () {
+    if (!ready || !lastModel) return;
+    const cp = camera.position.clone(), tg = controls ? controls.target.clone() : null;
+    V.setModel(lastModel, lastFacts, true);
+    camera.position.copy(cp);
+    if (controls && tg) { controls.target.copy(tg); controls.update(); }
+    dirty = true;
+  };
+  V.present = function () {
+    const set = new Set();
+    for (const g of groups) set.add(g.cat);
+    return D.CATS.filter((c) => set.has(c.id)).map((c) => ({ id: c.id, name: c.name, color: '#' + (pal().cat[c.id] || 0).toString(16).padStart(6, '0') }));
+  };
+  V.colors = function () { const p = pal(); return { active: '#' + p.active.toString(16).padStart(6, '0'), bad: '#' + p.bad.toString(16).padStart(6, '0') }; };
+  V.ok = () => ready;
+  V.redraw = () => { dirty = true; };
+
+  // ───────── 대지 분석 겹쳐 보기: 대지 경계, 도로, 건축 가능 범위 ─────────
+  let siteGroup = null, siteOn = false;
+  V.setSite = function (g, facts) {
+    if (!ready) return;
+    if (siteGroup) { scene.remove(siteGroup); siteGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); siteGroup = null; }
+    if (!g || !g.ok) { dirty = true; return; }
+    const y = (facts ? facts.gl : 0) + 0.04, P = (p, h) => { const q = g.inv(p); return [q[0], y + (h || 0), q[1]]; };
+    siteGroup = new THREE.Group();
+    const line = (poly, color, dashed, h) => {
+      const v = []; for (let i = 0; i <= poly.length; i++) { const q = P(poly[i % poly.length], h); v.push(q[0], q[1], q[2]); }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      const ln = new THREE.Line(geo, dashed ? new THREE.LineDashedMaterial({ color, dashSize: 1.2, gapSize: 0.8 }) : new THREE.LineBasicMaterial({ color }));
+      if (dashed) ln.computeLineDistances();
+      siteGroup.add(ln);
+    };
+    const flat = (quads, color, opacity) => {
+      const v = []; for (const q of quads) for (const k of [0, 1, 2, 0, 2, 3]) { const c = q[k]; v.push(c[0], c[1], c[2]); }
+      if (!v.length) return;
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false }));
+      m.renderOrder = 3; siteGroup.add(m);
+    };
+    const ink = theme() === 'dark' ? 0xe7ecf4 : 0x16202e;
+    line(g.poly, ink, false);
+    const roads = [], opens = [];
+    for (const e of g.E) if (e.t !== 'lot') { const w = Math.min(e.w || 3, 14), a = e.a, b = e.b; (e.t === 'road' ? roads : opens).push([P(a), P(b), P([b[0] + e.ox * w, b[1] + e.oy * w]), P([a[0] + e.ox * w, a[1] + e.oy * w])]); }
+    flat(roads, theme() === 'dark' ? 0x66738a : 0x8f9bad, 0.45); flat(opens, 0x3fa35a, 0.3);
+    if (g.buildP) line(g.buildP, 0x1f55d6, true);
+    // 건축 가능 범위: 격자 높이면과 옆면
+    // 높이 한계가 없으면(일조·최고높이 모두 해당 없음) 바닥의 건축 가능 영역만 칠한다
+    const G = g.grid, Hshow = (facts ? facts.H : 20) * 1.2 + 3, capped = g.sunOn || isFinite(g.Hcap), hh = (i) => (G.h[i] < 0 ? -1 : capped ? Math.min(G.h[i], Hshow) : 0.03);
+    const top = [], side = [];
+    for (let iy = 0; iy < G.ny; iy++) for (let ix = 0; ix < G.nx; ix++) {
+      const h = hh(iy * G.nx + ix); if (h < 0) continue;
+      const x0 = G.x0 + ix * G.cs, y0 = G.y0 + iy * G.cs, x1 = x0 + G.cs, y1 = y0 + G.cs;
+      top.push([P([x0, y0], h), P([x1, y0], h), P([x1, y1], h), P([x0, y1], h)]);
+      const nb = [[ix - 1, iy, [x0, y0], [x0, y1]], [ix + 1, iy, [x1, y0], [x1, y1]], [ix, iy - 1, [x0, y0], [x1, y0]], [ix, iy + 1, [x0, y1], [x1, y1]]];
+      for (const [jx, jy, a, b] of nb) {
+        const hn = jx < 0 || jy < 0 || jx >= G.nx || jy >= G.ny ? -1 : hh(jy * G.nx + jx);
+        if (hn < h - 0.01) side.push([P(a, Math.max(hn, 0)), P(b, Math.max(hn, 0)), P(b, h), P(a, h)]);
+      }
+    }
+    flat(top, 0x1f55d6, capped ? 0.16 : 0.22); if (capped) flat(side, 0x1f55d6, 0.1);
+    siteGroup.visible = siteOn;
+    scene.add(siteGroup);
+    dirty = true;
+  };
+  V.showSite = function (on) { siteOn = !!on; if (siteGroup) siteGroup.visible = siteOn; dirty = true; };
+
+  root.BimViewer = V;
+})(typeof self !== 'undefined' ? self : this);

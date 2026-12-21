@@ -1,0 +1,674 @@
+/* ui.js — 화면 조립과 상호작용. 상태는 S(조건)와 model(올린 모델) 두 가지뿐이다. */
+(function () {
+  'use strict';
+  const D = BimData, M = BimModel, A = BimAnalysis, L = BimLoaders, V = BimViewer, C = BimCharts, LD = BimLawData, LW = BimLaw, ST = BimSite, SM = BimSiteMap;
+  const $ = (id) => document.getElementById(id);
+  const esc = C.esc, won = C.won;
+  const int = (x) => Math.round(x).toLocaleString('ko-KR');
+  const f1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
+  const TABS = ['plan', 'law', 'site', 'structure', 'build', 'cost', 'saving', 'risk'];
+  const KEY = 'plancheck.settings.v1';
+  const PERSIST = ['use', 'system', 'envelope', 'grade', 'site', 'soil', 'adjacent', 'water', 'start', 'rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj', 'law'];
+
+  let S = Object.assign({}, A.DEFAULTS, { catMap: {}, ov: {} });
+  let model = null, facts = null, res = null;
+  let tab = 'plan', time = null, playing = false, playRaf = 0, hadSaved = false, hadLaw = false;
+
+  const STATUS = { ok: '가능', warn: '보완 필요', bad: '재검토 필요', info: '참고' };
+  const LSTATUS = { ok: '적합', warn: '확인 필요', bad: '위반 가능', info: '안내' };
+  const FACT_ROWS = [
+    ['nAbove', '지상 층수', '층', 0], ['nBelow', '지하 층수', '층', 0], ['gfaA', '지상 연면적', '㎡', 0], ['gfaB', '지하 연면적', '㎡', 0],
+    ['fpA', '건축면적(가장 넓은 층)', '㎡', 0], ['H', '건물 높이', 'm', 1], ['fhTyp', '기준층 층고', 'm', 2], ['fhMax', '가장 높은 층고', 'm', 2],
+    ['typSpan', '대표 스팬', 'm', 1], ['maxSpan', '최대 스팬', 'm', 1], ['cant', '캔틸레버 길이', 'm', 1], ['transfers', '받침 없는 기둥', '개', 0],
+    ['irr', '비정형 부재 비율', '%', 0], ['rep', '평면 반복률', '%', 0]
+  ];
+
+  // ───────── 저장 ─────────
+  function persistable() { const o = {}; for (const k of PERSIST) o[k] = S[k]; return o; }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(persistable())); } catch (e) { /* 저장소 없음 */ } }
+
+  // ───────── 양식 ─────────
+  function fillSelect(id, list, val) {
+    $(id).innerHTML = list.map((x) => '<option value="' + x.id + '"' + (x.id === val ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('');
+  }
+  function buildForms() {
+    // 용도: 묶음별로 보여 주고, 기준이 아직 없는 용도는 고를 수 없게 둔다
+    $('f-use').innerHTML = D.USE_GROUPS.map((g) => {
+      const on = D.USES.filter((u) => u.grp === g.id).map((u) => '<option value="' + u.id + '"' + (u.id === S.use ? ' selected' : '') + '>' + esc(u.name) + '</option>');
+      const off = D.USES_PENDING.filter((u) => u.grp === g.id).map((u) => '<option disabled>' + esc(u.name) + ' · 기준 확정 후 열림</option>');
+      return '<optgroup label="' + esc(g.name) + '">' + on.concat(off).join('') + '</optgroup>';
+    }).join('');
+    fillSelect('f-system', D.SYSTEMS, S.system);
+    fillSelect('f-envelope', D.ENVELOPES, S.envelope);
+    fillSelect('f-grade', D.GRADES, S.grade);
+    fillSelect('f-site', D.SITES, S.site);
+    fillSelect('f-soil', D.SOILS, S.soil);
+    $('f-start').value = S.start;
+    $('f-adjacent').checked = !!S.adjacent;
+    $('f-water').checked = !!S.water;
+    for (const k of ['rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj']) $('r-' + k).value = S[k];
+    // 법규: 용도지역 목록
+    const grp = []; for (const z of LD.ZONES) if (grp.indexOf(z.grp) < 0) grp.push(z.grp);
+    $('l-zone').innerHTML = '<option value="">고르세요</option>' + grp.map((g) => '<optgroup label="' + g + '">' + LD.ZONES.filter((z) => z.grp === g).map((z) => '<option value="' + z.id + '">' + z.name + '</option>').join('') + '</optgroup>').join('');
+    syncLaw();
+  }
+  function syncLaw() {
+    S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS, S.law || {});
+    document.querySelectorAll('[data-law]').forEach((el) => { const v = S.law[el.dataset.law]; if (el.type === 'checkbox') el.checked = !!v; else el.value = v == null ? '' : v; });
+    lawVis();
+  }
+  function lawVis() {
+    const vis = (cls, on) => document.querySelectorAll('#siteForm .' + cls).forEach((el) => { el.hidden = !on; });
+    vis('l-custom', S.law.ord === 'custom'); vis('l-dup', !!S.law.dup); vis('l-alt', !!S.law.dzAlt); vis('l-air', !!S.law.dzAir);
+    vis('l-rect', S.law.siteMode === 'rect' || !(facts && facts.siteRaw));
+  }
+  function syncForms() {
+    for (const k of ['use', 'system', 'envelope', 'grade', 'site', 'soil']) $('f-' + k).value = S[k];
+  }
+
+  // ───────── 모델 ─────────
+  function setModel(m, opts) {
+    opts = opts || {};
+    model = m;
+    S.catMap = {}; S.ov = {};
+    const prevLaw = S.law;
+    if (m.defaults && (opts.applyDefaults || !hadSaved)) Object.assign(S, m.defaults, { law: prevLaw });
+    // 예시 계획안의 대지 조건은 지어낸 값이므로 표시해 두고, 다른 모델을 열면 비운다.
+    if (m.sample && m.defaults && m.defaults.law && (opts.applyDefaults || !hadSaved || !hadLaw)) S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS, m.defaults.law, { demo: true });
+    else if (!m.sample && S.law && S.law.demo) S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS);
+    if (m.defaults && (opts.applyDefaults || !hadSaved)) { /* 용도·구조 기본값은 위에서 적용 */ }
+    else if (m.materialHint && !m.sample) {
+      const h = m.materialHint;
+      if (h.timber > h.concrete && h.timber > h.steel) S.system = 'timber';
+    }
+    syncForms(); syncLaw();
+    M.prep(model);
+    M.assignCats(model, S.catMap);
+    time = null;
+    stopPlay();
+    $('loadError').innerHTML = '';
+    renderModelStatic();
+    recompute('view', false);
+  }
+
+  function recompute(level, keepView) {
+    if (!model) return;
+    if (level !== 'none') {
+      facts = M.summarize(model, S);
+      if (!facts) {
+        $('vpMsg').hidden = false;
+        $('vpMsg').textContent = '검토할 요소가 없습니다. 요소 분류에서 제외를 풀어 주세요.';
+        return;
+      }
+      if (V.ok()) $('vpMsg').hidden = true;
+      if (level === 'view') { V.setModel(model, facts, keepView !== false); renderLegend(); }
+    }
+    res = A.analyze(facts, S);
+    lawVis();
+    renderAll();
+    if (V.ok()) { V.setSite(res.site.geo, facts); V.showSite(tab === 'site'); }
+    if (V.ok()) V.setTime(time, res.sc, facts);
+    updateTimeline();
+  }
+
+  // ───────── 표제란·종합 ─────────
+  function renderHeader() {
+    const use = D.USES.find((u) => u.id === S.use), sys = D.SYSTEMS.find((u) => u.id === S.system);
+    $('tbProject').textContent = model.sample ? model.name : (model.project || model.name.replace(/\.[a-z0-9]+$/i, ''));
+    $('tbUse').textContent = use.name;
+    $('tbSys').textContent = sys.short;
+    $('tbSize').textContent = (facts.nBelow ? 'B' + facts.nBelow + ' / ' : '') + facts.nAbove + 'F · ' + f1(facts.H) + ' m';
+    $('tbGfa').textContent = int(facts.gfaA + facts.gfaB) + ' ㎡';
+    $('tbFile').innerHTML = model.sample ? '<span class="tag">예시</span> 가상의 계획안' : esc(model.format) + ' · ' + int(model.objects.length) + '개 요소';
+  }
+  function renderVerdicts() {
+    const v = res.verdict, co = res.co, sc = res.sc;
+    const cls = (l) => (l === 'ok' || l === 'warn' || l === 'bad' ? ' is-' + l : '');
+    const tile = (t, lab, big, sub, level) => '<button type="button" class="vd' + cls(level) + '" data-go="' + t + '"><small>' + lab + '</small><b>' + esc(big) + '</b><span>' + esc(sub) + '</span></button>';
+    $('verdicts').innerHTML =
+      tile('law', '법규', v.law.label, v.law.sub, v.law.level) +
+      tile('site', '대지', v.site.label, v.site.sub, v.site.level) +
+      tile('structure', '구조', v.structure.label, v.structure.sub, v.structure.level) +
+      tile('build', '시공', v.build.label, v.build.sub, v.build.level) +
+      tile('cost', '공사비', won(co.total), '㎡당 ' + int(co.perM2) + '만원 · ' + v.cost.label, v.cost.level === 'info' ? '' : v.cost.level) +
+      tile('build', '공기', f1(sc.months) + '개월', sc.end.y + '.' + String(sc.end.m).padStart(2, '0') + ' 준공', '') +
+      tile('risk', '위험', v.risk.label, '10번 중 8번 +' + f1(Math.max(0, res.rk.p80)) + '% 이내', v.risk.level);
+  }
+
+  // ───────── 01 계획안 ─────────
+  function renderModelStatic() {
+    // 단위·축 선택(단위를 알 수 없는 형식)
+    const ub = $('unitBox');
+    if (!model.sample && model.ext !== 'ifc') {
+      const units = [[0.001, 'mm'], [0.01, 'cm'], [1, 'm'], [0.0254, 'inch'], [0.3048, 'ft']];
+      ub.innerHTML = '<div class="note"><b>크기와 방향 확인</b> · <span id="sizeRead"></span><form class="form" style="margin-top:8px" autocomplete="off">' +
+        '<label>모델 단위<select id="u-unit">' + units.map((u) => '<option value="' + u[0] + '"' + (Math.abs(u[0] - model.unitScale) < 1e-9 ? ' selected' : '') + '>' + u[1] + '</option>').join('') + '</select></label>' +
+        '<label>위쪽 축<select id="u-up"><option value="z"' + (model.up === 'z' ? ' selected' : '') + '>Z축이 위(Rhino·SketchUp·CAD)</option><option value="y"' + (model.up === 'y' ? ' selected' : '') + '>Y축이 위(glTF·게임 엔진)</option></select></label>' +
+        '</form>' + (model.ext === '3dm' || model.unitKnown ? '' : '<p class="hint" style="margin-top:6px">이 형식은 단위 정보가 없어 크기로 추정했습니다. 건물 크기가 이상하면 단위를 바꾸세요.</p>') + '</div>';
+    } else ub.innerHTML = '';
+    const notes = (model.warnings || []).slice();
+    if (model.split) notes.push('그룹이 없는 한 덩어리 모델이라 서로 떨어진 조각 ' + int(model.split) + '개로 나눠 읽었습니다.');
+    if (model.shifted) notes.push('좌표가 원점에서 멀어 건물을 원점 근처로 옮겨 읽었습니다.');
+    $('modelNote').innerHTML = notes.length ? '<div class="note"><ul>' + notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul></div>' : '';
+    // 읽은 값 표
+    $('factsTable').innerHTML = '<div class="tblwrap"><table class="tbl"><thead><tr><th>항목</th><th class="num">모델에서 읽은 값</th><th>직접 입력</th></tr></thead><tbody>' +
+      FACT_ROWS.map((r) => '<tr><th scope="row">' + r[1] + '</th><td class="num" id="auto-' + r[0] + '">–</td><td><input type="number" id="ov-' + r[0] + '" data-ov="' + r[0] + '" step="any" min="0" placeholder="자동" aria-label="' + r[1] + ' 직접 입력"></td></tr>').join('') +
+      '</tbody></table></div>';
+    renderLayers();
+  }
+  function renderLayers() {
+    const layers = M.layersOf(model);
+    const catName = (id) => (D.CATS.find((c) => c.id === id) || { name: id }).name;
+    const rows = layers.slice(0, 60).map((l, i) => {
+      const cur = S.catMap[l.key] || 'auto';
+      const opts = '<option value="auto"' + (cur === 'auto' ? ' selected' : '') + '>자동 (' + esc(catName(l.auto)) + ')</option>' +
+        D.CATS.map((c) => '<option value="' + c.id + '"' + (cur === c.id ? ' selected' : '') + '>' + c.name + '</option>').join('');
+      return '<tr><td class="wide">' + esc(l.key) + '</td><td class="num">' + int(l.count) + '</td><td><select id="lay-' + i + '" data-layer="' + esc(l.key) + '" aria-label="' + esc(l.key) + ' 분류">' + opts + '</select></td></tr>';
+    }).join('');
+    $('layersTable').innerHTML = '<div class="tblwrap"><table class="tbl"><thead><tr><th>' + (model.ext === 'ifc' ? 'IFC 요소 유형' : '레이어·재질') + '</th><th class="num">개수</th><th>분류</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (layers.length > 60 ? '<p class="hint" style="margin-top:6px">레이어가 많아 요소 수가 많은 60개만 보여 줍니다.</p>' : '');
+  }
+  function renderPlanDynamic() {
+    const a = facts.auto;
+    for (const r of FACT_ROWS) {
+      const el = $('auto-' + r[0]);
+      if (!el) continue;
+      const v = a[r[0]];
+      let txt = v == null ? '–' : (r[3] ? v.toFixed(r[3]) : int(v)) + ' ' + r[2];
+      if ((r[0] === 'typSpan' || r[0] === 'maxSpan') && facts.auto && facts.spanSrc === 'assume') txt += ' (가정)';
+      el.textContent = txt;
+    }
+    const sz = $('sizeRead');
+    if (sz) sz.textContent = '지금 읽은 크기는 가로 ' + f1(facts.L) + ' m × 세로 ' + f1(facts.W) + ' m × 높이 ' + f1(facts.yMax - facts.yMin) + ' m입니다.';
+    $('factsHint').innerHTML = (facts.mode === 'mass'
+      ? '<b>슬래브가 없는 매스 모델로 읽었습니다.</b> 층수는 용도의 기준 층고로 나눠 추정했고, 스팬·전이는 판정하지 못합니다. '
+      : '슬래브 윗면 높이로 층을 나눴습니다. ') + '자동으로 읽은 값이 실제 계획과 다르면 오른쪽 칸에 직접 적으세요. 비워 두면 자동 값을 씁니다.';
+    $('floorsTable').innerHTML = '<div class="tblwrap" style="border:0"><table class="tbl"><thead><tr><th>층</th><th class="num">바닥 높이</th><th class="num">층고</th><th class="num">면적</th></tr></thead><tbody>' +
+      facts.floors.slice().reverse().map((fl) => '<tr><th scope="row">' + fl.name + (fl.storey ? ' <span class="sub">' + esc(fl.storey) + '</span>' : '') + '</th><td class="num">' + (fl.y0 - facts.gl >= 0 ? '+' : '−') + Math.abs(fl.y0 - facts.gl).toFixed(2) + ' m</td><td class="num">' + fl.h.toFixed(2) + ' m</td><td class="num">' + int(fl.area) + ' ㎡</td></tr>').join('') + '</tbody></table></div>';
+  }
+  function renderLegend() {
+    $('vpLegend').innerHTML = V.present().map((c) => '<li><i style="background:' + c.color + '"></i>' + c.name + '</li>').join('') +
+      (facts.transfers ? '<li><i style="background:' + V.colors().bad + '"></i>받침 없는 기둥</li>' : '');
+  }
+
+  // ───────── 판정 카드 ─────────
+  function checkCards(list, labels) {
+    const lab = labels || STATUS, order = labels ? { bad: 0, warn: 1, info: 2, ok: 2 } : { bad: 0, warn: 1, info: 2, ok: 3 };
+    return '<div class="checks">' + list.slice().sort((a, b) => order[a.status] - order[b.status]).map((c) =>
+      '<article class="chk-card is-' + c.status + '"><div class="chk-head"><h4>' + esc(c.title) + '</h4><span class="pill is-' + c.status + '">' + lab[c.status] + '</span></div>' +
+      '<div class="chk-val">' + esc(c.value) + '</div><p class="chk-why">' + esc(c.why) + '</p>' +
+      (c.fix ? '<p class="chk-fix"><b>고치는 방법</b>' + esc(c.fix) + '</p>' : '') +
+      (c.basis ? '<p class="chk-basis">판정 근거 · ' + esc(c.basis) + '</p>' : '') + (c.law ? '<p class="chk-basis">근거 조문 · ' + esc(c.law.join(' / ')) + '</p>' : '') + stepsFold(c) + '</article>').join('') + '</div>';
+  }
+  // 계산 과정: 항목 · 식 · 값 · 근거(교재의 장 또는 기준)
+  function stepsHtml(list) {
+    return '<div class="steps">' + list.map((x) => '<div class="step-k">' + esc(x.k) + '<span class="ref' + (/^교재/.test(x.ref) ? ' is-book' : '') + '">' + esc(x.ref || '') + '</span></div><div class="step-f">' + esc(x.f) + '</div><div class="step-v">' + esc(x.v) + '</div>').join('') + '</div>';
+  }
+  function stepsFold(c) {
+    if (!c.calc || !c.calc.length) return '';
+    return '<details class="calc"><summary>계산 과정 보기</summary>' + (c.calcTitle ? '<p class="calc-t">' + esc(c.calcTitle) + '</p>' : '') + stepsHtml(c.calc) + '</details>';
+  }
+  function leadFor(list, w) {
+    const bad = list.filter((c) => c.status === 'bad'), warn = list.filter((c) => c.status === 'warn');
+    if (bad.length) return '이대로는 ' + w[0] + ' 어려운 항목이 <b>' + bad.length + '건</b> 있습니다: ' + bad.map((c) => esc(c.title)).join(', ') + '.' + (warn.length ? ' 보완할 항목은 ' + warn.length + '건입니다.' : '');
+    if (warn.length) return w[1] + ' 수는 있지만 보완할 항목이 <b>' + warn.length + '건</b> 있습니다: ' + warn.map((c) => esc(c.title)).join(', ') + '.';
+    return '지금 조건에서는 ' + w[2] + ' 걸리는 항목이 없습니다.';
+  }
+
+  // ───────── 02 구조 ─────────
+  function renderStructure() {
+    const st = res.st, d = res.d;
+    const sys = D.SYSTEMS.find((u) => u.id === S.system);
+    const h = st.find((c) => c.id === 'height');
+    $('tab-structure').innerHTML =
+      '<p class="lead">' + leadFor(st, ['구조적으로 성립하기', '구조적으로 성립할', '구조에']) + '</p>' +
+      '<div class="card"><h4>구조 형식별 경제 스팬과 이 계획안</h4>' + C.systems(S.system, d.sp.typ, d.sp.max) +
+      '<p class="cap">굵은 막대는 경제적인 스팬 범위, 가는 선은 만들 수 있는 한계입니다. 세로선이 지금 고른 ' + esc(sys.short) + ' 막대 안에 있으면 무리가 없습니다.</p></div>' +
+      '<div class="card"><h4>기준층 층고 구성</h4>' + C.section(h.section, facts.fhTyp) +
+      '<p class="cap">층고에서 구조·설비·마감 두께를 빼고 남는 높이가 천장고입니다. 스팬이 길어지면 보가 깊어져 천장고가 줄어듭니다.</p></div>' +
+      loadCard(d) + checkCards(st) + lawStruct() + criteriaFold();
+  }
+  // 구조 탭에 함께 보여 주는 구조 관련 법규
+  function lawStruct() {
+    const items = res.law.items.filter((x) => x.grp === 'struct' || x.id === 'fire');
+    if (!items.length) return '';
+    return '<h3 class="sec">법으로 정한 구조 절차와 기준</h3><p class="hint">건축법과 그 하위 규칙이 이 규모·용도의 건축물에 요구하는 구조 관련 절차입니다. 전체 법규 검토는 법규 탭에 있습니다.</p>' + checkCards(items, LSTATUS);
+  }
+
+  // ───────── 02 법규(건물 자체 규정) ─────────
+  function renderLaw() {
+    const its = res.law.items, bad = its.filter((x) => x.status === 'bad'), warn = its.filter((x) => x.status === 'warn');
+    let lead = '';
+    if (bad.length) lead = '법규에 어긋날 수 있는 항목이 <b>' + bad.length + '건</b> 있습니다: ' + bad.map((c) => esc(c.title)).join(', ') + '.' + (warn.length ? ' 확인이 필요한 항목은 ' + warn.length + '건입니다.' : '');
+    else if (warn.length) lead = '어긋나는 항목은 없고, 확인이 필요한 항목이 <b>' + warn.length + '건</b> 있습니다: ' + warn.map((c) => esc(c.title)).join(', ') + '.';
+    else lead = '피난·방화와 구조 절차에서 걸리는 항목이 없습니다. 안내 항목의 기준을 계획에 반영했는지 확인하세요.';
+    $('lawLead').innerHTML = lead + ' 대지에 딸린 규정은 <a href="#site" data-go="site">대지 분석</a>에서 봅니다.';
+    let h = '';
+    for (const g of LW.GROUPS) {
+      const li = its.filter((x) => x.grp === g[0]);
+      if (li.length) h += '<h3 class="sec">' + g[1] + '</h3>' + checkCards(li, LSTATUS);
+    }
+    const laws = LD.LAWS.map((x) => '<li><a href="' + encodeURI(x.u) + '" rel="noopener">' + esc(x.n) + '</a> <span class="sub">' + esc(x.d) + '</span></li>').join('');
+    h += '<details class="fold"><summary>읽은 법령과 다루지 않은 범위</summary><div class="fold-body">' +
+      '<h5 class="sub-h">읽은 법령(국가법령정보센터, 2026년 12월 21일 확인)</h5><ul class="srcs">' + laws + '</ul>' +
+      '<p class="cap">이 검토에 넣지 않은 것: 서울 밖 지자체의 조례, 개별 지구단위계획의 지침, 소방시설·장애인 편의·에너지·주택건설기준의 세부 기준, 경관·교통·환경 심의. 판정은 계획 단계의 사전 검토이며 인허가 판단을 대신하지 않습니다.</p></div></details>';
+    $('lawOut').innerHTML = h;
+  }
+
+  // ───────── 03 대지 분석 ─────────
+  const pct = (x) => Math.round(x * 100) + '%';
+  function capCard(st) {
+    const c = st.cap, g = st.geo;
+    if (!c) return '<div class="card"><p class="cap">용도지역과 대지(경계나 면적)를 넣으면, 이 대지에 법으로 지을 수 있는 최대 건축면적·연면적·층수를 계산해 계획안과 견줍니다.</p></div>';
+    const bar = (lab, v, max, unit, use) => {
+      const over = use > 1.0005, w = Math.max(2, Math.min(100, use * 100));
+      return '<div class="capbar' + (over ? ' is-over' : '') + '"><span>' + lab + '</span><div class="track"><i style="width:' + w.toFixed(1) + '%"></i></div><b>' + v + ' / ' + max + unit + '</b><em>' + pct(use) + '</em></div>';
+    };
+    const bind = { far: '규모를 정하는 것은 용적률입니다.', sun: '정북 일조 사선 때문에 용적률(' + int(c.gfaFar) + '㎡)을 다 채우지 못합니다.', height: '높이 한도 때문에 용적률(' + int(c.gfaFar) + '㎡)을 다 채우지 못합니다.', floors: '용도지역의 층수 제한 때문에 용적률(' + int(c.gfaFar) + '㎡)을 다 채우지 못합니다.' }[c.bind];
+    let h = '<div class="card"><p class="cap-lead">이 대지에는 건축면적 <b>' + int(c.fp) + '㎡</b>, 지상 연면적 <b>' + int(c.gfa) + '㎡</b>(층고 ' + f1(c.fh) + ' m로 약 ' + c.floors + '개 층)까지 지을 수 있습니다. ' + bind + '</p><div class="capbars">' +
+      bar('건축면적', int(facts.fpA), int(c.fp), '㎡', c.use.fp) + bar('지상 연면적', int(facts.gfaA), int(c.gfa), '㎡', c.use.gfa) +
+      (c.use.h != null ? bar('높이', f1(facts.H), f1(c.Hcap), ' m', c.use.h) : '') + '</div>';
+    const steps = [{ k: '대지면적', f: g.ok && g.excl > 0.05 ? int(g.areaBase) + ' − 건축선 후퇴 ' + f1(g.excl) : (g.ok && !g.areaIn ? '대지 경계에서 계산' : '넣은 값'), v: int(c.A) + '㎡', ref: '건축법 시행령 제119조①1호' },
+      { k: '최대 건축면적', f: '대지면적 × 건폐율 ' + st.lim.bcr + '%' + (c.byBuildable ? ', 건축 가능 영역 ' + int(g.buildArea) + '㎡와 견줘 작은 값' : ''), v: int(c.fp) + '㎡', ref: st.lim.src },
+      { k: '용적률로 본 최대 연면적', f: '대지면적 × 용적률 ' + st.lim.far + '%', v: int(c.gfaFar) + '㎡', ref: st.lim.src }];
+    if (c.steps.length) steps.push({ k: '층별로 쌓아 본 연면적', f: c.steps.slice(0, 12).map((x) => x.k + '층 ' + int(x.area)).join(' + ') + (c.steps.length > 12 ? ' …' : ''), v: int(c.steps.reduce((a, x) => a + x.area, 0)) + '㎡' + (c.bind === 'far' ? ' (용적률에서 멈춤)' : ''), ref: '일조·높이·층수 한계 안에서 층고 ' + f1(c.fh) + ' m씩' });
+    h += '<p class="cap">남은 여유: 건축면적 ' + int(Math.max(0, c.fp - facts.fpA)) + '㎡, 연면적 ' + int(Math.max(0, c.gfa - facts.gfaA)) + '㎡. ' + (st.lim.soft ? '건폐율·용적률은 법령 상한으로 계산했으므로 실제 조례 값을 넣으면 줄어들 수 있습니다.' : '') + '</p>' + stepsFold({ calc: steps, calcTitle: '계산 과정 보기' }) + '</div>';
+    return h;
+  }
+  let edgeKey = '';
+  function renderEdges(g) {
+    const box = $('siteEdges');
+    if (!g.ok) { box.innerHTML = ''; edgeKey = ''; return; }
+    const E = g.E.slice().sort((a, b) => a.no - b.no), key = g.sig + ':' + E.map((e) => e.j).join(',');
+    if (key !== edgeKey) {
+      edgeKey = key;
+      box.innerHTML = '<div class="tblwrap"><table class="tbl tbl-edge"><thead><tr><th>변</th><th class="num">길이</th><th>맞닿은 것</th><th>너비</th><th class="num">건물까지</th><th class="num">띄울 거리</th></tr></thead><tbody>' +
+        E.map((e) => '<tr data-j="' + e.j + '"><th scope="row"><span class="eno">' + e.no + '</span>' + e.dir + '쪽</th><td class="num">' + f1(e.len) + ' m</td><td><select data-k="t" aria-label="' + e.no + '번 변이 맞닿은 것">' + Object.keys(ST.EDGE_T).map((k) => '<option value="' + k + '">' + ST.EDGE_T[k] + '</option>').join('') + '</select></td><td><span class="wbox"><input type="number" data-k="w" min="0" step="0.5" aria-label="' + e.no + '번 변의 도로 너비"><span class="u">m</span></span></td><td class="num" data-c="dmin"></td><td class="num" data-c="req"></td></tr>').join('') +
+        '</tbody></table></div><p class="cap">변 번호는 배치도의 번호와 같습니다. 도로와 공지는 너비를 넣어야 건축선과 일조 거리를 계산합니다.</p>';
+    }
+    for (const e of E) {
+      const tr = box.querySelector('tr[data-j="' + e.j + '"]'); if (!tr) continue;
+      const sel = tr.querySelector('select'), inp = tr.querySelector('input');
+      if (document.activeElement !== sel) sel.value = e.t;
+      if (document.activeElement !== inp) inp.value = e.w || '';
+      inp.disabled = e.t === 'lot';
+      tr.querySelector('[data-c="dmin"]').textContent = f1(e.dmin) + ' m';
+      const rq = tr.querySelector('[data-c="req"]'); rq.textContent = f1(e.req) + ' m'; rq.className = 'num' + (e.margin < -0.05 ? ' is-short' : '');
+    }
+  }
+  function renderSite() {
+    const st = res.site, g = st.geo, its = st.items, bad = its.filter((x) => x.status === 'bad'), warn = its.filter((x) => x.status === 'warn');
+    let lead = '';
+    if (!st.zone) lead = '용도지역을 고르면 이 대지에 지을 수 있는 용도와 규모를 판정합니다.';
+    else if (bad.length) lead = '대지 조건에 맞지 않을 수 있는 항목이 <b>' + bad.length + '건</b> 있습니다: ' + bad.map((c) => esc(c.title)).join(', ') + '.' + (warn.length ? ' 확인이 필요한 항목은 ' + warn.length + '건입니다.' : '');
+    else if (warn.length) lead = '넣은 대지 조건에서 어긋나는 항목은 없고, 확인이 필요한 항목이 <b>' + warn.length + '건</b> 있습니다: ' + warn.map((c) => esc(c.title)).join(', ') + '.';
+    else lead = st.ready ? '넣은 대지 조건에서 계획안은 법정 한도 안에 들어옵니다.' : '대지 경계나 대지면적을 넣으면 건폐율·용적률부터 판정합니다.';
+    $('siteLead').innerHTML = lead;
+    $('lawHint').textContent = '대지가 법으로 허용하는 범위를 먼저 구하고, 계획안이 그 안에 드는지 봅니다. 용도지역과 지역·지구는 토지이음(eum.go.kr)의 토지이용계획확인서에서 지번으로 확인할 수 있습니다.' + (S.law && S.law.demo ? ' 예시 계획안에는 설명을 위해 지어낸 대지(60 × 40 m, 준주거지역, 서울 조례, 남쪽 20 m·서쪽 6 m 도로)를 넣어 두었습니다.' : '');
+    const src = { ifc: 'IFC의 대지 요소(IfcSite)', mesh: '모델의 대지 레이어', curve: '모델의 대지 레이어 곡선', rect: '넣은 치수' }[g.src];
+    $('siteGeoHint').textContent = g.ok ? '대지 경계는 ' + src + '에서 읽었습니다' + (g.raw && g.src !== 'rect' ? '(' + esc(g.raw.name || '') + ', ' + int(g.areaPoly) + '㎡)' : '(' + int(g.areaPoly) + '㎡)') + '. 각 변이 도로인지 인접 대지인지 아래 표에서 골라 주세요. 오른쪽 3D 화면에도 대지와 건축 가능 범위를 겹쳐 보여 줍니다.'
+      : '모델 파일에 대지 경계가 없습니다. 대지를 함께 그려 오거나(IFC의 대지 요소, 또는 이름에 "대지"·"site"가 들어간 레이어의 닫힌 선이나 면), 위에서 대지 경계를 "치수로 입력"으로 바꿔 가로·세로를 넣으세요.';
+    $('sitePlan').innerHTML = g.ok ? '<div class="card"><div class="scrollx">' + C.sitePlan(g) + '</div><p class="cap legend-line"><span><i class="lg lg-site"></i>대지 경계</span><span><i class="lg lg-build"></i>건축 가능 영역</span><span><i class="lg lg-f1"></i>1층</span><span><i class="lg lg-up"></i>위층 돌출 포함</span><span><i class="lg lg-road"></i>도로</span></p></div>' : '';
+    renderEdges(g);
+    SM.update(g);
+    $('l-north').placeholder = facts && facts.northModel ? f1(facts.northModel) + ' (파일의 정북)' : '0';
+    let h = '<h3 class="sec">지을 수 있는 최대 규모</h3>' + capCard(st);
+    if (g.ok && g.sunOn && g.sun) h += '<h3 class="sec">정북 방향 단면</h3><div class="card"><div class="scrollx">' + C.sunSection(g) + '</div><p class="cap">파란 선 왼쪽 위로는 지을 수 없습니다. 층마다 정북 방향으로 가장 가까운 지점을 기준으로 그렸습니다.</p></div>';
+    for (const gr of ST.GROUPS) {
+      const li = its.filter((x) => x.grp === gr[0]);
+      if (li.length) h += '<h3 class="sec">' + gr[1] + '</h3>' + checkCards(li, LSTATUS);
+    }
+    const Z = st.zone;
+    const rows = LD.ZONES.map((z) => '<tr' + (Z && Z.id === z.id ? ' class="is-cur"' : '') + '><th scope="row">' + z.name + '</th><td class="num">' + z.bcr + '%</td><td class="num">' + z.far[0] + '~' + z.far[1].toLocaleString('ko-KR') + '%</td><td class="num">' + (z.seoul ? z.seoul[0] + '% · ' + z.seoul[1].toLocaleString('ko-KR') + '%' : '–') + '</td><td class="num">' + (z.cap ? z.cap + '층' : '–') + '</td></tr>').join('');
+    h += '<details class="fold"><summary>용도지역별 한도와 계산에 쓴 가정</summary><div class="fold-body">' +
+      '<div class="tblwrap"><table class="tbl tbl-crit tbl-kv"><thead><tr><th>용도지역</th><th class="num">건폐율 상한</th><th class="num">용적률 범위</th><th class="num">서울 조례</th><th class="num">층수</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="cap">건폐율과 용적률은 법령이 범위를 정하고 시·군의 도시계획 조례가 그 안에서 값을 정합니다. 서울 조례 값은 건폐율 · 용적률 순서입니다.</p>' +
+      '<p class="cap">계산에 쓴 가정: 건물 윤곽은 층마다 세 높이에서 잘라 얻은 바깥 테두리(볼록한 외곽)입니다. 오목한 평면은 실제보다 크게 잡힙니다. 정북은 도면 위쪽(IFC는 파일의 정북 값)으로 보았고 위에서 고칠 수 있습니다. 최대 연면적은 층고를 계획안의 기준층 층고로 두고 한 층씩 쌓아 계산했습니다. 대지의 고저차, 옥탑 제외, 필로티 특례는 반영하지 않았습니다.</p></div></details>';
+    $('siteOut').innerHTML = h;
+  }
+
+  // 하중 산정과 대표 보의 단면력
+  function loadCard(d) {
+    const m = d.m, ld = m.ld, k1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+    const row = (a, b, v, tag) => '<tr><th scope="row">' + esc(a) + (b ? '<div class="sub">' + esc(b) + '</div>' : '') + '</th><td class="num">' + v + '</td><td><span class="tag">' + tag + '</span></td></tr>';
+    const wu = 1.2 * ld.Dall + 1.6 * ld.L;
+    const rows = row('바닥판 자중', ld.slabTxt + (m.slab ? '' : ' · 두께는 가정'), k1(ld.slab), m.slab && !/가정/.test(ld.slabTxt) ? '계산' : '가정') +
+      row('마감·천장·설비', '', k1(ld.fin), '가정') +
+      (m.beamSelfKpa > 0 ? row('보 자중', '계산한 보 단면을 바닥면적으로 나눈 값', k1(m.beamSelfKpa), '계산') : '') +
+      (ld.vert > 0 ? row('기둥·벽 자중', '바닥면적으로 나눈 값', k1(ld.vert), '가정') : '') +
+      '<tr class="is-sum"><th scope="row">고정하중 D</th><td class="num">' + k1(ld.Dall) + '</td><td></td></tr>' +
+      row('활하중 L', ld.lv.row + (ld.lv.note ? ' · ' + ld.lv.note : '') + (ld.part ? ' · 가동 칸막이 1.0 포함' : ''), k1(ld.L), ld.lv.prov ? '가정' : '기준') +
+      '<tr class="is-sum"><th scope="row">계수하중 1.2D + 1.6L</th><td class="num">' + k1(wu) + '</td><td><span class="tag">기준</span></td></tr>';
+    const b = m.beam || m.truss || (m.slab && m.slab.wu ? { kind: 'fixed', L: d.sp.typ, wu: m.slab.wu } : null);
+    let diag = '', cap = '';
+    if (b) {
+      const what = m.beam ? '보' : m.truss ? '트러스' : '슬래브(폭 1 m)';
+      diag = '<h5 class="sub-h">대표 ' + what + '의 하중·전단력·휨모멘트</h5><div class="scrollx">' + C.beam({ kind: b.kind, L: b.L, wu: b.wu, P: b.P, name: '대표 ' + what }) + '</div>';
+      cap = (m.beam || m.truss ? '스팬 ' + k1(b.L) + ' m, 부담 폭 ' + k1(b.B) + ' m' + (m.Bassumed ? '(대공간이라 간격을 가정)' : '') + '인 ' + what + '입니다. ' : '') + esc(m.kindWhy.replace(/본다$/, '봅니다')) + '. 전단력이 0이 되는 곳에서 휨모멘트가 가장 큽니다.';
+    }
+    return '<div class="card"><h4>하중과 단면력</h4><div class="tblwrap"><table class="tbl tbl-load"><thead><tr><th>층당 하중</th><th class="num">kN/㎡</th><th>근거</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (ld.lv.prov ? '<p class="cap">' + esc(ld.lv.prov) + '했습니다.</p>' : '') + diag + (cap ? '<p class="cap">' + cap + '</p>' : '') + '</div>';
+  }
+
+  // 구조 형식별 기준값과 출처
+  function criteriaFold() {
+    const depth = (y) => (y.id === 'modular' ? '바닥·천장 약 ' + Math.round(y.slabMin * 1000) + ' mm' : y.beam ? '보 L/' + y.beam + (y.incl ? '' : ' + 바닥판') : '슬래브 L/' + y.slab + ' (최소 ' + Math.round(y.slabMin * 1000) + ')');
+    const rows = D.SYSTEMS.map((y) => '<tr' + (y.id === S.system ? ' class="is-cur"' : '') + '><th scope="row">' + esc(y.short) + '<div class="sub">' + esc(y.memo) + '</div></th>' +
+      '<td class="num">' + y.ecoLo + '~' + y.ecoHi + ' m<div class="sub">' + esc(y.basis.span) + '</div></td><td class="num">' + y.maxSpan + ' m</td>' +
+      '<td class="num">' + depth(y) + '<div class="sub">' + esc(y.basis.depth) + '</div></td>' +
+      '<td class="num">' + y.ecoFloors + ' / ' + y.maxFloors + '층<div class="sub">' + esc(y.basis.floors) + (y.kds ? ' · KDS ' + y.kds.h + ' m' : '') + '</div></td></tr>').join('');
+    const src = D.SOURCES.map((x) => '<li><span class="tag">' + x.tag + '</span> ' + (x.u ? '<a href="' + x.u + '" rel="noopener">' + esc(x.t) + '</a>' : esc(x.t)) + '</li>').join('');
+    const MT = D.MATERIALS, bookUse = { 1: '지진 전도 모멘트와 평형', 2: '(쓰지 않음)', 3: 'H형강·사각 단면의 I, Z, r 계산', 4: '기둥 압축응력, 접지압, 온도 신축', 5: '보의 반력과 전단력, 캔틸레버', 6: '휨응력 f = M/Z로 보 단면 결정', 7: '철골·목조 보와 캔틸레버의 처짐', 8: '트러스 현재 축력 N = M/d', 9: '세장비, 오일러 좌굴하중, 단면의 핵', 10: '한 몸으로 친 RC 보(양단 고정), 전이보' };
+    const book = Object.keys(D.BOOK.ch).map((n) => '<tr><th scope="row">' + n + '장 ' + esc(D.BOOK.ch[n]) + '</th><td>' + esc(bookUse[n]) + '</td></tr>').join('');
+    const mat = [
+      ['콘크리트', '설계기준강도 27~60 MPa(층수에 따라), 철근 400 MPa, 단위중량 24 kN/㎥, 탄성계수 8,500∛(fck + 4)', '기준·가정'],
+      ['강재', 'SM355 항복강도 ' + MT.steel.Fy + ' MPa, 탄성계수 ' + MT.steel.E.toLocaleString('ko-KR') + ' MPa, 선팽창계수 1.2 × 10⁻⁵', '기준'],
+      ['구조용 집성재', '10S-30B 허용 휨응력 ' + MT.glulam.Fb + ' MPa, 허용 압축응력 ' + MT.glulam.Fc + ' MPa, 탄성계수 ' + MT.glulam.E.toLocaleString('ko-KR') + ' MPa', '기준'],
+      ['처짐 한계', '활하중 처짐 L/360, 전체 L/240, RC 보 최소 춤 L/16·L/18.5·L/21·L/8', '기준'],
+      ['기둥 세장비', 'RC 단주 한계 34(횡구속)·22(비횡구속), 강재 200', '기준'],
+      ['지진', '지진구역 Ⅰ(Z 0.11), 지반은 암반 S1·그 밖 S4·연약 S5, 층간변위 한계 1.0~2.0%', '기준·가정'],
+      ['가정으로 둔 값', '마감·천장·설비 1.5 kN/㎡, 기둥·벽 자중, RC 보 철근비 1.1%·기둥 2%, 강관 기둥 두께 1/20, 기둥 끝 조건 k = 1.0, 지하층 16 kN/㎡, 온도 변화 30℃', '가정']
+    ].map((x) => '<tr><th scope="row">' + x[0] + '</th><td>' + esc(x[1]) + '</td><td><span class="tag">' + x[2] + '</span></td></tr>').join('');
+    return '<details class="fold"><summary>기준값, 교재와의 대응, 출처</summary><div class="fold-body">' +
+      '<div class="tblwrap"><table class="tbl tbl-crit"><thead><tr><th>형식</th><th class="num">경제 스팬</th><th class="num">한계</th><th class="num">구조 춤</th><th class="num">경제 / 한계 층수</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="cap">값 아래 작은 글씨가 근거의 종류입니다. <b>기준</b>은 법령·KDS, <b>문헌</b>은 예비 설계용 경험식, <b>사례</b>는 국내 실적, <b>레퍼런스</b>는 참고한 시뮬레이터의 규칙, <b>교재</b>는 올려 주신 구조역학 교재의 공식, <b>가정</b>은 근거 자료 없이 정한 값입니다. KDS 높이는 내진설계범주 D에서 보통 상세를 쓸 때의 제한입니다. RC 코어+철골, PC, 모듈러의 골조 단가와 층당 공기는 임시값입니다.</p>' +
+      '<h5 class="sub-h">교재의 장과 이 앱의 계산</h5><div class="tblwrap"><table class="tbl tbl-crit tbl-kv"><tbody>' + book + '</tbody></table></div>' +
+      '<h5 class="sub-h">계산에 쓴 재료·하중·한계값</h5><div class="tblwrap"><table class="tbl tbl-crit tbl-kv"><tbody>' + mat + '</tbody></table></div>' +
+      '<h5 class="sub-h">출처</h5><ul class="srcs">' + src + '</ul></div></details>';
+  }
+
+  // ───────── 03 시공·공정 ─────────
+  function renderBuild() {
+    const sc = res.sc;
+    const ym = (o) => o.y + '.' + String(o.m).padStart(2, '0');
+    const frame = sc.tasks.find((t) => t.id === 'frame'), earth = sc.tasks.find((t) => t.id === 'earth');
+    $('tab-build').innerHTML =
+      '<p class="lead">' + leadFor(res.bd, ['시공하기', '시공할', '시공에']) + '</p>' +
+      '<div class="tiles">' +
+      '<div class="tile"><small>전체 공기</small><b>' + f1(sc.months) + '개월</b><span>' + ym(sc.start) + ' → ' + ym(sc.end) + '</span></div>' +
+      '<div class="tile"><small>토공·기초</small><b>' + f1((sc.tasks.find((t) => t.id === 'found').end - earth.start) / A.DAY) + '개월</b><span>지하 ' + facts.nBelow + '개 층</span></div>' +
+      '<div class="tile"><small>지상 골조</small><b>' + f1((frame.end - frame.start) / A.DAY) + '개월</b><span>층당 약 ' + Math.round((frame.end - frame.start) / Math.max(1, facts.nAbove)) + '일</span></div>' +
+      '<div class="tile"><small>마감·준공</small><b>' + f1((sc.total - frame.end) / A.DAY) + '개월</b><span>골조 완료 뒤</span></div></div>' +
+      '<div class="card"><h4>공정표</h4>' + C.gantt(sc) + '<p class="cap">왼쪽 3D 화면 아래의 재생 단추를 누르면 이 순서대로 건물이 올라갑니다. 세로선이 현재 시점입니다. 휴일과 기상 비작업일을 12% 반영한 달력 기준입니다.</p></div>' +
+      checkCards(res.bd);
+    updateTimeline();
+  }
+
+  // ───────── 04 공사비 ─────────
+  function renderCost() {
+    const co = res.co;
+    const rows = co.lines.map((l) => '<tr><th scope="row"><i class="sw" style="background:' + C.COLOR[l.grp] + '"></i>' + esc(l.name) + '<div class="sub">' + esc(l.note) + '</div></th><td class="num">' + won(l.amt) + '</td><td class="num">' + f1(l.amt / co.direct * 100) + '%</td><td class="num">' + int(l.amt / co.gfa) + '</td></tr>').join('');
+    const bench = co.bench;
+    const benchTxt = co.perM2 > bench[1] ? '같은 용도의 통상 범위(㎡당 ' + bench[0] + '~' + bench[1] + '만원)보다 높습니다. 절감 탭에서 원인을 확인하세요.'
+      : co.perM2 < bench[0] * 0.85 ? '같은 용도의 통상 범위(㎡당 ' + bench[0] + '~' + bench[1] + '만원)보다 낮습니다. 빠진 공종이나 작게 읽힌 면적이 없는지 확인하세요.'
+        : '같은 용도의 통상 범위(㎡당 ' + bench[0] + '~' + bench[1] + '만원) 안팎입니다.';
+    const fac = co.fac;
+    const facTxt = [['긴 스팬', fac.span], ['층수', fac.height], ['층고', fac.fh], ['비정형', fac.irr], ['전이 구조', fac.transfer], ['캔틸레버', fac.cant], ['낮은 반복률', fac.rep]].filter((x) => x[1] > 1.004).map((x) => x[0] + ' +' + f1((x[1] - 1) * 100) + '%').join(', ');
+    $('costOut').innerHTML =
+      '<p class="lead">총공사비는 <b>' + won(co.total) + '</b>, 연면적 ' + int(co.gfa) + ' ㎡ 기준 ㎡당 ' + int(co.perM2) + '만원(평당 ' + int(co.perPy) + '만원)입니다. ' + benchTxt + '</p>' +
+      '<div class="tiles">' +
+      '<div class="tile"><small>총공사비 · 물가상승 포함</small><b>' + won(co.total) + '</b><span>부가세 별도</span></div>' +
+      '<div class="tile"><small>㎡당 · 평당</small><b>' + int(co.perM2) + '만</b><span>평당 ' + int(co.perPy) + '만원</span></div>' +
+      '<div class="tile"><small>직접비 비중</small><b>' + Math.round(co.direct / co.total * 100) + '%</b><span>직접 ' + won(co.direct) + ' · 간접 ' + won(co.common + co.oh + co.cont) + '</span></div>' +
+      '<div class="tile"><small>월 최대 기성</small><b>' + won(co.peak) + '</b><span>' + co.peakLabel + '</span></div></div>' +
+      '<div class="card"><h4>직접비는 어디에 쓰이나</h4>' + C.comp(co.groups, co.direct) +
+      '<div class="tblwrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>공종</th><th class="num">금액</th><th class="num">비중</th><th class="num">만원/㎡</th></tr></thead><tbody>' + rows + '</tbody>' +
+      '<tfoot><tr><th scope="row">직접비 합계</th><td class="num">' + won(co.direct) + '</td><td class="num">100%</td><td class="num">' + int(co.direct / co.gfa) + '</td></tr></tfoot></table></div>' +
+      (facTxt ? '<p class="cap">지상 골조에는 이 계획안의 특성에 따른 할증이 들어 있습니다: ' + facTxt + '.</p>' : '<p class="cap">지상 골조에 형태에 따른 할증은 없습니다.</p>') + '</div>' +
+      '<div class="card"><h4>직접비에서 총공사비까지</h4>' + C.waterfall(co) + '<p class="cap">가설·공통비에는 공사 기간에 비례하는 현장관리비 ' + won(co.commonTime) + '이 들어 있습니다. 공기가 줄면 이 금액이 함께 줄어듭니다.</p></div>' +
+      '<div class="card"><h4>월별 기성</h4>' + C.monthly(co) + '<h4 style="margin-top:16px">누계 기성률</h4>' + C.scurve(co) +
+      '<p class="cap">공정표의 각 작업 기간에 해당 공종 금액을 고르게 나눠 얹은 값입니다. 돈이 가장 많이 나가는 달에 맞춰 자금을 준비해야 합니다.</p>' +
+      '<details class="fold" style="margin-top:10px"><summary>월별 금액 표로 보기</summary><div class="tblwrap" style="border:0;max-height:260px;overflow:auto"><table class="tbl"><thead><tr><th>월</th><th class="num">기성</th><th class="num">누계</th><th class="num">누계율</th></tr></thead><tbody>' +
+      co.monthly.map((m, i) => '<tr><th scope="row">' + m.label + '</th><td class="num">' + won(m.total) + '</td><td class="num">' + won(co.cum[i]) + '</td><td class="num">' + f1(co.cum[i] / co.total * 100) + '%</td></tr>').join('') + '</tbody></table></div></details></div>';
+  }
+
+  // ───────── 05 절감 ─────────
+  function renderSaving() {
+    const sv = res.sv, co = res.co;
+    const mx = sv.items.length ? sv.items[0].save : 1;
+    const list = sv.items.map((it) =>
+      '<article class="sv"><div class="sv-head"><h4>' + esc(it.title) + '</h4><span class="sv-amt">−' + won(it.save) + ' · ' + f1(it.pct * 100) + '%' + (Math.abs(it.dMonths) >= 0.15 ? ' · 공기 ' + (it.dMonths < 0 ? '−' : '+') + f1(Math.abs(it.dMonths)) + '개월' : '') + '</span></div>' +
+      '<div class="sv-bar"><i style="width:' + Math.max(2, it.save / mx * 100).toFixed(1) + '%"></i></div>' +
+      '<p>' + esc(it.how) + '</p><p class="trade"><b>대신 잃는 것</b>' + esc(it.tradeoff) + '</p></article>').join('');
+    $('tab-saving').innerHTML = sv.items.length
+      ? '<p class="lead">아래 대안을 모두 적용하면 총공사비 ' + won(co.total) + ' 가운데 최대 <b>' + won(sv.all) + '(' + f1(sv.allPct * 100) + '%)</b>를 줄일 수 있습니다. 효과가 겹치는 부분은 한 번만 셌습니다.</p>' +
+        '<div class="tiles"><div class="tile"><small>가장 큰 절감 항목</small><b>' + won(sv.items[0].save) + '</b><span>' + esc(sv.items[0].title) + '</span></div>' +
+        '<div class="tile"><small>공기 1개월 단축 효과</small><b>' + won(sv.monthSave) + '</b><span>현장관리비와 그에 붙는 간접비</span></div></div>' +
+        '<div class="checks">' + list + '</div><p class="hint" style="margin-top:8px">금액은 같은 계산식에 조건만 바꿔 다시 돌린 차이입니다. 설계 의도와 맞바꾸는 선택이므로 대신 잃는 것을 함께 읽으세요.</p>'
+      : '<p class="lead">지금 조건에서는 눈에 띄는 절감 대안을 찾지 못했습니다. 구조 형식, 스팬, 외장, 지하층 수가 이미 경제적인 범위에 있습니다.</p>' +
+        '<div class="tiles"><div class="tile"><small>공기 1개월 단축 효과</small><b>' + won(sv.monthSave) + '</b><span>현장관리비와 그에 붙는 간접비</span></div></div>';
+  }
+
+  // ───────── 06 위험 ─────────
+  function renderRisk() {
+    const rk = res.rk, co = res.co;
+    const short = rk.p80 > rk.contPct;
+    const lv = { bad: '높음', warn: '중간', ok: '낮음' };
+    const list = rk.list.map((r, i) =>
+      '<article class="chk-card is-' + r.level + '"><div class="chk-head"><h4><span class="rk-n">' + (i + 1) + '</span>' + esc(r.name) + '</h4><span class="pill is-' + r.level + '">' + lv[r.level] + '</span></div>' +
+      '<div class="rk-meta">' + r.cat + ' · 가능성 ' + Math.round(r.p * 100) + '% · 비용 +' + r.c[0] + '~' + r.c[1] + '% · 지연 ' + r.dl[0] + '~' + r.dl[1] + '개월</div>' +
+      '<p class="chk-why">이 계획안에서 걸리는 이유: ' + esc(r.why) + '.</p><p class="chk-fix"><b>대응</b>' + esc(r.act) + '</p></article>').join('');
+    $('tab-risk').innerHTML =
+      '<p class="lead">이 계획안의 조건에서 예상되는 위험은 ' + rk.list.length + '가지이고, 그중 높은 위험이 <b>' + rk.high + '건</b>, 중간이 ' + rk.mid + '건입니다. ' +
+      (short ? '위험이 겹치면 10번 중 2번은 공사비가 ' + f1(rk.p80) + '% 넘게 늘 수 있어, 잡아 둔 예비비 ' + f1(rk.contPct) + '%로는 모자랍니다.' : '잡아 둔 예비비 ' + f1(rk.contPct) + '%는 10번 중 8번의 경우(+' + f1(Math.max(0, rk.p80)) + '% 이내)를 감당합니다.') + '</p>' +
+      '<div class="tiles"><div class="tile"><small>공사비 초과 · 10번 중 8번</small><b>+' + f1(Math.max(0, rk.p80)) + '%</b><span>약 ' + won(co.total * Math.max(0, rk.p80) / 100) + ' 이내</span></div>' +
+      '<div class="tile"><small>공기 지연 · 10번 중 8번</small><b>+' + f1(rk.d80) + '개월</b><span>절반의 경우 +' + f1(rk.d50) + '개월 이내</span></div>' +
+      '<div class="tile"><small>위험 기대 비용</small><b>' + won(rk.expected) + '</b><span>가능성 × 영향의 합</span></div></div>' +
+      '<div class="card"><h4>가능성과 영향</h4>' + C.matrix(rk.list) + '<p class="cap">번호는 아래 목록과 같습니다. 오른쪽 위로 갈수록 먼저 대비해야 합니다.</p></div>' +
+      '<div class="card"><h4>위험이 겹쳤을 때 공사비가 얼마나 늘어나는가</h4>' + C.hist(rk) + '<p class="cap">위험마다 일어날지 말지를 4,000번 무작위로 뽑아 더한 모의 결과입니다. 계획 단계 견적 오차(±4%)도 넣었습니다. 실측 통계가 아니라 가정에 따른 시뮬레이션입니다.</p></div>' +
+      '<div class="checks">' + list + '</div>';
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderVerdicts();
+    renderPlanDynamic();
+    renderLaw();
+    renderSite();
+    renderStructure();
+    renderBuild();
+    renderCost();
+    renderSaving();
+    renderRisk();
+  }
+
+  // ───────── 탭 ─────────
+  function showTab(t, fromHash) {
+    if (TABS.indexOf(t) < 0) t = 'plan';
+    tab = t;
+    for (const id of TABS) $('tab-' + id).hidden = id !== t;
+    if (V.ok()) V.showSite(t === 'site');
+    if (t === 'site') SM.show();
+    document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.tab === t) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    if (!fromHash) { try { history.replaceState(null, '', '#' + t); } catch (e) { location.hash = t; } }
+    updateTimeline();
+  }
+
+  // ───────── 공정 재생 ─────────
+  function updateTimeline() {
+    if (!res) return;
+    const sc = res.sc;
+    const t = time == null ? sc.total : time;
+    const r = $('tlRange');
+    r.max = Math.round(sc.total); r.value = Math.round(t);
+    if (time == null) { $('tlDate').textContent = C.dateAt(sc, sc.total - 1) + ' 준공'; $('tlTask').textContent = '전체 완성 상태'; }
+    else {
+      const act = sc.tasks.filter((k) => t >= k.start && t < k.end).map((k) => k.name);
+      $('tlDate').textContent = C.dateAt(sc, t) + ' · ' + Math.floor(t / A.DAY + 1) + '개월째';
+      $('tlTask').textContent = act.length ? act.join(' · ') : '준비';
+    }
+    const now = $('ganttNow'), svg = $('ganttSvg');
+    if (now && svg) {
+      if (time == null) now.setAttribute('visibility', 'hidden');
+      else { const x0 = +svg.dataset.x0, x1 = +svg.dataset.x1; const x = x0 + (x1 - x0) * t / sc.total; now.setAttribute('x1', x); now.setAttribute('x2', x); now.setAttribute('visibility', 'visible'); }
+    }
+    $('tlPlay').textContent = playing ? '❚❚ 멈춤' : '▶ 공정 재생';
+  }
+  function setTime(t) {
+    time = t;
+    if (V.ok() && res) V.setTime(time, res.sc, facts);
+    updateTimeline();
+  }
+  function stopPlay() { playing = false; cancelAnimationFrame(playRaf); }
+  function play() {
+    if (!res) return;
+    if (playing) { stopPlay(); updateTimeline(); return; }
+    playing = true;
+    const total = res.sc.total, dur = 16000;
+    let t0 = null;
+    const from = time == null || time >= total - 1 ? 0 : time;
+    const step = (ts) => {
+      if (!playing) return;
+      if (t0 == null) t0 = ts;
+      const t = from + (ts - t0) / dur * total;
+      if (t >= total) { playing = false; setTime(null); return; }
+      setTime(t);
+      playRaf = requestAnimationFrame(step);
+    };
+    playRaf = requestAnimationFrame(step);
+  }
+
+  // ───────── 파일 열기 ─────────
+  async function openFile(file) {
+    if (!file) return;
+    const msg = $('vpMsg');
+    msg.hidden = false; msg.textContent = '모델을 읽는 중…';
+    $('loadError').innerHTML = '';
+    try {
+      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; });
+      msg.hidden = true;
+      setModel(m);
+      showTab('plan');
+    } catch (e) {
+      msg.hidden = true;
+      if (e && e.guide) {
+        $('loadError').innerHTML = '<div class="alert"><b>.' + esc(e.ext) + ' 파일은 브라우저에서 바로 읽을 수 없습니다.</b> ' + esc(e.guide.app) + ' 고유 형식이라 그 프로그램에서 한 번 내보내야 합니다.<ol>' + e.guide.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol></div>';
+      } else {
+        $('loadError').innerHTML = '<div class="alert"><b>파일을 읽지 못했습니다.</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
+      }
+      showTab('plan');
+      $('loadError').scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  // ───────── 이벤트 ─────────
+  function debounce(fn, ms) { let h; return function () { clearTimeout(h); h = setTimeout(fn, ms); }; }
+  function bind() {
+    const pick = () => $('fileInput').click();
+    $('btnOpen').addEventListener('click', pick);
+    $('btnOpen2').addEventListener('click', pick);
+    $('fileInput').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; openFile(f); });
+    $('btnSample').addEventListener('click', () => setModel(M.sampleModel(), { applyDefaults: true }));
+    $('btnFit').addEventListener('click', () => V.fit());
+    // 끌어다 놓기
+    let depth = 0;
+    const drop = $('vpDrop');
+    window.addEventListener('dragenter', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0) { depth++; drop.hidden = false; e.preventDefault(); } });
+    window.addEventListener('dragover', (e) => { if (!drop.hidden) e.preventDefault(); });
+    window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
+    window.addEventListener('drop', (e) => { depth = 0; drop.hidden = true; if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); openFile(e.dataTransfer.files[0]); } });
+
+    $('condForm').addEventListener('submit', (e) => e.preventDefault());
+    $('rateForm').addEventListener('submit', (e) => e.preventDefault());
+    $('condForm').addEventListener('change', (e) => {
+      const id = e.target.id.replace('f-', '');
+      if (e.target.type === 'checkbox') S[id] = e.target.checked;
+      else if (id === 'start') { if (/^\d{4}-\d{2}$/.test(e.target.value)) S.start = e.target.value; }
+      else S[id] = e.target.value;
+      save();
+      recompute(id === 'use' ? 'view' : 'none');
+    });
+    const onLaw = debounce(() => {
+      document.querySelectorAll('[data-law]').forEach((el) => { S.law[el.dataset.law] = el.type === 'checkbox' ? el.checked : el.value; });
+      S.law.demo = false;
+      lawVis(); save(); recompute('none');
+    }, 250);
+    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; save(); } });
+    for (const id of ['lawForm', 'siteForm']) {
+      $(id).addEventListener('input', onLaw);
+      $(id).addEventListener('change', onLaw);
+      $(id).addEventListener('submit', (e) => e.preventDefault());
+    }
+    // 대지의 변 설정(도로·인접 대지·공지와 너비)
+    // 값은 바로 적어 두고(다른 입력의 재계산이 먼저 돌아도 지워지지 않게), 재계산만 늦춘다
+    const edgeRun = debounce(() => { save(); recompute('none'); }, 250);
+    const onEdge = () => {
+      const g = res && res.site.geo; if (!g || !g.ok) return;
+      const list = {};
+      $('siteEdges').querySelectorAll('tr[data-j]').forEach((tr) => { const t = tr.querySelector('select').value, inp = tr.querySelector('input'); inp.disabled = t === 'lot'; list[tr.dataset.j] = { t, w: inp.value }; });
+      S.law.edges = { sig: g.sig, list }; S.law.demo = false;
+      edgeRun();
+    };
+    $('siteEdges').addEventListener('input', onEdge);
+    $('siteEdges').addEventListener('change', onEdge);
+    document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[data-go]'); if (a) { e.preventDefault(); showTab(a.dataset.go); } });
+    $('rateForm').addEventListener('input', debounce(() => {
+      for (const k of ['rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj']) { const v = parseFloat($('r-' + k).value); if (isFinite(v)) S[k] = v; }
+      save();
+      recompute('none');
+    }, 250));
+    const onOv = debounce(() => {
+      const ov = {};
+      document.querySelectorAll('[data-ov]').forEach((el) => { const v = parseFloat(el.value); if (el.value !== '' && isFinite(v) && v >= 0) ov[el.dataset.ov] = v; });
+      const geo = ['nAbove', 'nBelow', 'fhTyp'].some((k) => ov[k] !== S.ov[k]);
+      S.ov = ov;
+      recompute(geo ? 'view' : 'facts');
+    }, 350);
+    $('factsTable').addEventListener('input', onOv);
+    $('layersTable').addEventListener('change', (e) => {
+      const key = e.target.dataset.layer;
+      if (key == null) return;
+      if (e.target.value === 'auto') delete S.catMap[key]; else S.catMap[key] = e.target.value;
+      M.assignCats(model, S.catMap);
+      recompute('view');
+    });
+    $('unitBox').addEventListener('change', (e) => {
+      if (e.target.id === 'u-unit') L.setUnit(model, parseFloat(e.target.value));
+      else if (e.target.id === 'u-up') L.setUp(model, e.target.value);
+      else return;
+      M.prep(model); M.assignCats(model, S.catMap);
+      recompute('view', false);
+      renderLayers();
+    });
+    $('tabs').addEventListener('click', (e) => { const a = e.target.closest('a'); if (a) { e.preventDefault(); showTab(a.dataset.tab); } });
+    $('verdicts').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) { showTab(b.dataset.go); $('tabs').scrollIntoView({ block: 'nearest' }); } });
+    window.addEventListener('hashchange', () => showTab(location.hash.replace('#', ''), true));
+    $('tlPlay').addEventListener('click', play);
+    $('tlRange').addEventListener('input', (e) => { stopPlay(); const v = +e.target.value; setTime(res && v >= Math.round(res.sc.total) ? null : v); });
+    // 도움말 풍선
+    const tip = $('tip');
+    document.addEventListener('pointermove', (e) => {
+      const el = e.target.closest ? e.target.closest('[data-tip]') : null;
+      if (!el) { tip.hidden = true; return; }
+      tip.textContent = el.getAttribute('data-tip');
+      tip.hidden = false;
+      const w = tip.offsetWidth, h = tip.offsetHeight;
+      let x = e.clientX + 14, y = e.clientY + 14;
+      if (x + w > innerWidth - 8) x = e.clientX - w - 12;
+      if (y + h > innerHeight - 8) y = e.clientY - h - 12;
+      tip.style.left = Math.max(4, x) + 'px'; tip.style.top = Math.max(4, y) + 'px';
+    });
+    document.addEventListener('pointerleave', () => { tip.hidden = true; });
+  }
+
+  // ───────── 시작 ─────────
+  function start(saved) {
+    try { const ls = JSON.parse(localStorage.getItem(KEY) || 'null'); if (ls) { for (const k of PERSIST) if (ls[k] != null) S[k] = ls[k]; hadSaved = true; if (ls.law != null) hadLaw = true; } } catch (e) { /* 저장소 없음 */ }
+    if (saved && saved.s) { for (const k of PERSIST) if (saved.s[k] != null) S[k] = saved.s[k]; hadSaved = true; if (saved.s.law != null) hadLaw = true; }
+    S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS, S.law || {});
+    const valid = (list, v, d) => (list.some((x) => x.id === v) ? v : d);
+    S.use = valid(D.USES, S.use, 'office'); S.system = valid(D.SYSTEMS, S.system, 'rcframe'); S.envelope = valid(D.ENVELOPES, S.envelope, 'metal');
+    S.grade = valid(D.GRADES, S.grade, 'std'); S.site = valid(D.SITES, S.site, 'city'); S.soil = valid(D.SOILS, S.soil, 'normal');
+    buildForms();
+    bind();
+    const ok = V.init($('viewport'));
+    if (!ok) { $('vpMsg').hidden = false; $('vpMsg').textContent = '이 브라우저에서는 3D 보기를 열 수 없습니다. 검토 결과는 오른쪽에서 그대로 볼 수 있습니다.'; }
+    setModel(M.sampleModel());
+    buildForms();
+    const h = location.hash.replace('#', '');
+    showTab(TABS.indexOf(h) >= 0 ? h : (saved && saved.tab) || 'plan', true);
+  }
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => ({ s: persistable(), tab }));
+  if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+})();

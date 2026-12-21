@@ -1,0 +1,440 @@
+/* loaders.js — 모델 파일을 읽어 { objects:[{name, layer, cat, pos}] } 형태로 바꾼다.
+   pos는 삼각형당 9개 값(미터, Y축이 위). IFC는 ifc.js가, 3DM은 rhino3dm이, DAE·GLB·FBX·3DS는 three.js 로더가 읽는다. */
+(function (root) {
+  'use strict';
+  const CDN = 'https://cdn.jsdelivr.net/npm/';
+  const THREE_PKG = CDN + 'three@0.147.0/';
+  const RHINO_PKG = CDN + 'rhino3dm@8.4.0/';
+
+  const FORMATS = {
+    ifc: 'IFC', '3dm': 'Rhino 3DM', obj: 'OBJ', dae: 'COLLADA', glb: 'glTF', gltf: 'glTF', stl: 'STL', fbx: 'FBX', '3ds': '3DS'
+  };
+  // 브라우저가 직접 읽을 수 없는 원본 형식과 내보내기 방법
+  const EXPORT_GUIDE = {
+    rvt: { app: 'Revit', steps: ['Revit에서 3D 뷰를 엽니다.', '파일 > 내보내기 > IFC를 고릅니다.', 'IFC2x3 Coordination View 2.0(기본값)으로 저장합니다.', '저장한 .ifc 파일을 여기에 올립니다.'] },
+    rfa: { app: 'Revit 패밀리', steps: ['패밀리 파일은 건물 모델이 아닙니다. 프로젝트(.rvt)를 열어 파일 > 내보내기 > IFC로 저장한 뒤 올려 주세요.'] },
+    skp: { app: 'SketchUp', steps: ['검토할 건물만 남기고 주변 대지·나무는 숨깁니다.', '파일 > 내보내기 > 3D 모델을 고릅니다.', '형식은 COLLADA(.dae)나 glTF(.glb)를 권합니다. Pro 버전이면 IFC도 됩니다.', '저장한 파일을 여기에 올립니다.'] },
+    pln: { app: 'ArchiCAD', steps: ['파일 > 다른 이름으로 저장에서 형식을 IFC로 고릅니다.', '저장한 .ifc 파일을 여기에 올립니다.'] },
+    dwg: { app: 'AutoCAD', steps: ['DWG는 층·부재 정보를 읽기 어렵습니다. Rhino나 SketchUp으로 불러와 3DM·DAE로 저장하거나, Revit에서 IFC로 내보내 주세요.'] },
+    dxf: { app: 'DXF', steps: ['DXF 대신 3DM, DAE, OBJ, IFC 가운데 하나로 내보내 주세요.'] },
+    max: { app: '3ds Max', steps: ['파일 > 내보내기에서 FBX나 OBJ로 저장한 뒤 올려 주세요.'] },
+    blend: { app: 'Blender', steps: ['파일 > 내보내기에서 glTF(.glb)로 저장한 뒤 올려 주세요.'] },
+    gh: { app: 'Grasshopper', steps: ['결과 형상을 Rhino로 굽고(Bake) .3dm으로 저장한 뒤 올려 주세요.'] }
+  };
+
+  const scripts = {};
+  function loadScript(url) {
+    if (!scripts[url]) {
+      scripts[url] = new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = url;
+        s.onload = () => res();
+        s.onerror = () => { delete scripts[url]; rej(new Error('필요한 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인하세요.')); };
+        document.head.appendChild(s);
+      });
+    }
+    return scripts[url];
+  }
+  const extOf = (name) => { const m = /\.([a-z0-9]+)$/i.exec(name || ''); return m ? m[1].toLowerCase() : ''; };
+
+  function tri2d(outer, holes) {
+    const c = [];
+    for (let i = 0; i < outer.length; i += 2) c.push({ x: outer[i], y: outer[i + 1] });
+    const hs = holes.map((h) => { const o = []; for (let i = 0; i < h.length; i += 2) o.push({ x: h[i], y: h[i + 1] }); return o; });
+    const out = [];
+    for (const t of THREE.ShapeUtils.triangulateShape(c, hs)) out.push(t[0], t[1], t[2]);
+    return out;
+  }
+
+  // ───────── OBJ ─────────
+  function parseOBJ(text) {
+    const V = [];
+    const objects = [];
+    let cur = null, name = '', group = '', mtl = '';
+    const start = () => { cur = { name: name || group || 'object', layer: group || mtl || name || '', buf: [] }; objects.push(cur); };
+    let i = 0;
+    const n = text.length;
+    while (i < n) {
+      let j = text.indexOf('\n', i);
+      if (j < 0) j = n;
+      const c0 = text.charCodeAt(i), c1 = text.charCodeAt(i + 1);
+      if (c0 === 118 && c1 === 32) { // v
+        const p = text.substring(i + 2, j).trim().split(/\s+/);
+        V.push(+p[0], +p[1], +p[2]);
+      } else if (c0 === 102 && c1 === 32) { // f
+        if (!cur) start();
+        const p = text.substring(i + 2, j).trim().split(/\s+/);
+        const idx = [];
+        for (const tok of p) {
+          let k = parseInt(tok, 10);
+          if (!isFinite(k)) continue;
+          k = k < 0 ? V.length / 3 + k : k - 1;
+          idx.push(k);
+        }
+        for (let k = 1; k < idx.length - 1; k++) {
+          const a = idx[0] * 3, b = idx[k] * 3, c = idx[k + 1] * 3;
+          cur.buf.push(V[a], V[a + 1], V[a + 2], V[b], V[b + 1], V[b + 2], V[c], V[c + 1], V[c + 2]);
+        }
+      } else if ((c0 === 111 || c0 === 103) && c1 === 32) { // o, g
+        const v = text.substring(i + 2, j).trim();
+        if (c0 === 111) name = v; else group = v;
+        cur = null;
+      } else if (c0 === 117 && text.startsWith('usemtl', i)) {
+        mtl = text.substring(i + 6, j).trim();
+        if (cur && cur.buf.length && !group) cur = null;
+      }
+      i = j + 1;
+    }
+    return objects.filter((o) => o.buf.length).map((o) => ({ name: o.name, layer: o.layer, cat: null, pos: Float32Array.from(o.buf, (x) => (Number.isFinite(x) ? x : 0)) }));
+  }
+
+  // ───────── STL ─────────
+  function parseSTL(buffer) {
+    const dv = new DataView(buffer);
+    const nTri = buffer.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+    if (buffer.byteLength >= 84 && 84 + nTri * 50 === buffer.byteLength) {
+      const pos = new Float32Array(nTri * 9);
+      for (let t = 0; t < nTri; t++) {
+        const o = 84 + t * 50 + 12;
+        for (let k = 0; k < 9; k++) pos[t * 9 + k] = dv.getFloat32(o + k * 4, true);
+      }
+      return [{ name: 'STL', layer: '', cat: null, pos }];
+    }
+    const text = new TextDecoder().decode(buffer);
+    const out = [];
+    const re = /vertex\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)/g;
+    let m;
+    while ((m = re.exec(text))) out.push(+m[1], +m[2], +m[3]);
+    out.length -= out.length % 9;
+    return [{ name: 'STL', layer: '', cat: null, pos: new Float32Array(out) }];
+  }
+
+  // ───────── three.js 장면 → 객체 ─────────
+  function fromScene(scene) {
+    const objects = [];
+    scene.updateMatrixWorld(true);
+    const v = new THREE.Vector3();
+    scene.traverse((m) => {
+      if (!m.isMesh || !m.geometry || !m.geometry.attributes || !m.geometry.attributes.position) return;
+      const g = m.geometry, pa = g.attributes.position, ix = g.index;
+      const cnt = ix ? ix.count : pa.count;
+      const pos = new Float32Array((cnt - (cnt % 3)) * 3);
+      const e = m.matrixWorld;
+      for (let i = 0; i < pos.length / 3; i++) {
+        const k = ix ? ix.getX(i) : i;
+        v.set(pa.getX(k), pa.getY(k), pa.getZ(k)).applyMatrix4(e);
+        pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
+      }
+      let top = m;
+      while (top.parent && top.parent !== scene && top.parent.parent) top = top.parent;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      const names = [];
+      for (let p = m; p && p !== scene; p = p.parent) if (p.name) names.push(p.name);
+      objects.push({ name: names.join(' / ') || 'mesh', layer: (mat && mat.name) || (top !== m ? top.name : '') || '', cat: null, pos });
+    });
+    return objects;
+  }
+
+  // ───────── Rhino 3DM ─────────
+  let rhinoPromise = null;
+  function getRhino() {
+    if (!rhinoPromise) {
+      rhinoPromise = loadScript(RHINO_PKG + 'rhino3dm.min.js').then(() => {
+        if (typeof rhino3dm !== 'function') throw new Error('Rhino 읽기 모듈을 시작하지 못했습니다.');
+        return rhino3dm({ locateFile: (f) => RHINO_PKG + f });
+      }).catch((e) => { rhinoPromise = null; throw e; });
+    }
+    return rhinoPromise;
+  }
+  const RHINO_UNITS = { 1: 1e-6, 2: 0.001, 3: 0.01, 4: 1, 5: 1000, 6: 2.54e-8, 7: 2.54e-5, 8: 0.0254, 9: 0.3048, 10: 1609.344 };
+  function read3dm(rhino, bytes) {
+    const doc = rhino.File3dm.fromByteArray(bytes);
+    if (!doc) throw new Error('3DM 파일을 열 수 없습니다. Rhino에서 다시 저장해 보세요.');
+    const warnings = [];
+    let scale = 0.001;
+    try { const us = doc.settings().modelUnitSystem; const val = us && us.value != null ? us.value : us; if (RHINO_UNITS[val]) scale = RHINO_UNITS[val]; } catch (e) { /* 기본 mm */ }
+    const layers = doc.layers();
+    const layerName = (idx) => {
+      try { const l = layers.get(idx); return { name: l.fullPath || l.name || '', visible: l.visible !== false }; } catch (e) { return { name: '', visible: true }; }
+    };
+    const OT = rhino.ObjectType;
+    const objects = [];
+    let noMesh = 0, hidden = 0;
+    const meshSoup = (mesh, xf) => {
+      let P = null, I = null;
+      try {
+        const j = mesh.toThreejsJSON();
+        P = j.data.attributes.position.array;
+        I = j.data.index ? j.data.index.array : null;
+      } catch (e) {
+        const vs = mesh.vertices(), fs = mesh.faces();
+        P = [];
+        for (let i = 0; i < vs.count; i++) { const p = vs.get(i); P.push(p[0], p[1], p[2]); }
+        I = [];
+        for (let i = 0; i < fs.count; i++) { const f = fs.get(i); I.push(f[0], f[1], f[2]); if (f[3] !== f[2]) I.push(f[0], f[2], f[3]); }
+      }
+      const cnt = I ? I.length : P.length / 3;
+      const out = new Float32Array((cnt - (cnt % 3)) * 3);
+      for (let i = 0; i < out.length / 3; i++) {
+        const k = (I ? I[i] : i) * 3;
+        let x = P[k], y = P[k + 1], z = P[k + 2];
+        if (xf) { const nx = xf[0] * x + xf[1] * y + xf[2] * z + xf[3], ny = xf[4] * x + xf[5] * y + xf[6] * z + xf[7], nz = xf[8] * x + xf[9] * y + xf[10] * z + xf[11]; x = nx; y = ny; z = nz; }
+        out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z;
+      }
+      return out;
+    };
+    // 곡선 → 점 목록(xyz). 폴리라인이면 꼭짓점 그대로, 아니면 촘촘히 나눠 읽는다.
+    const curvePoints = (geo) => {
+      let pts = [];
+      try { if (geo && typeof geo.pointCount === 'number' && typeof geo.point === 'function') for (let i = 0; i < geo.pointCount; i++) pts.push(geo.point(i)); } catch (e) { pts = []; }
+      if (pts.length < 3) {
+        pts = [];
+        try {
+          const pl = typeof geo.tryGetPolyline === 'function' ? geo.tryGetPolyline() : null;
+          if (pl && pl.count >= 3) for (let i = 0; i < pl.count; i++) pts.push(pl.get(i));
+        } catch (e) { pts = []; }
+      }
+      if (pts.length < 3) {
+        pts = [];
+        try { const d = geo.domain, t0 = d[0], t1 = d[1], N = 960; for (let i = 0; i < N; i++) pts.push(geo.pointAt(t0 + (t1 - t0) * i / N)); } catch (e) { pts = []; }
+      }
+      if (pts.length < 3) return null;
+      const out = new Float32Array(pts.length * 3);
+      pts.forEach((p, i) => { out[i * 3] = p[0]; out[i * 3 + 1] = p[1]; out[i * 3 + 2] = p[2] || 0; });
+      return out;
+    };
+    const collect = (geo, xf, parts) => {
+      const t = geo.objectType;
+      if (t === OT.Mesh) parts.push(meshSoup(geo, xf));
+      else if (t === OT.Brep) {
+        const faces = geo.faces();
+        let got = 0;
+        for (let i = 0; i < faces.count; i++) {
+          const face = faces.get(i);
+          const m = face.getMesh(rhino.MeshType.Any);
+          if (m) { parts.push(meshSoup(m, xf)); got++; m.delete && m.delete(); }
+          face.delete && face.delete();
+        }
+        if (!got) noMesh++;
+      } else if (t === OT.Extrusion) {
+        const m = geo.getMesh(rhino.MeshType.Any);
+        if (m) { parts.push(meshSoup(m, xf)); m.delete && m.delete(); } else noMesh++;
+      } else if (t === OT.SubD) {
+        noMesh++;
+      }
+    };
+    const mul = (a, b) => { // 4x4 행 우선
+      const o = new Array(16).fill(0);
+      for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) for (let k = 0; k < 4; k++) o[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
+      return o;
+    };
+    const table = doc.objects();
+    const idefs = doc.instanceDefinitions();
+    const expand = (geo, xf, parts, depth) => {
+      if (geo.objectType === OT.InstanceReference && depth < 4) {
+        let m = null;
+        try { m = geo.xform.toFloatArray(true); } catch (e) { m = null; }
+        const next = m ? (xf ? mul(xf, m) : m) : xf;
+        let def = null;
+        try { def = idefs.findId(geo.parentIdefId); } catch (e) { def = null; }
+        if (!def) return;
+        for (const id of def.getObjectIds()) {
+          const ch = table.findId(id);
+          if (ch) expand(ch.geometry(), next, parts, depth + 1);
+        }
+      } else collect(geo, xf, parts);
+    };
+    for (let i = 0; i < table.count; i++) {
+      const ro = table.get(i);
+      const attr = ro.attributes();
+      if (attr.isInstanceDefinitionObject) continue;
+      const lay = layerName(attr.layerIndex);
+      if (!lay.visible || attr.visible === false) { hidden++; continue; }
+      const parts = [];
+      try { expand(ro.geometry(), null, parts, 0); } catch (e) { /* 다음 개체 */ }
+      let len = 0;
+      for (const p of parts) len += p.length;
+      if (!len) {
+        const hint = root.BimModel && root.BimModel.hintCat;
+        if (hint && (hint(lay.name) === 'site' || hint(attr.name) === 'site')) {
+          const line = curvePoints(ro.geometry());
+          if (line) objects.push({ name: attr.name || lay.name || 'site', layer: lay.name, cat: 'site', pos: new Float32Array(0), line });
+        }
+        continue;
+      }
+      const pos = new Float32Array(len);
+      let o = 0;
+      for (const p of parts) { pos.set(p, o); o += p.length; }
+      objects.push({ name: attr.name || lay.name || 'object', layer: lay.name, cat: null, pos });
+    }
+    if (noMesh) warnings.push('메시가 저장되지 않은 개체 ' + noMesh + '개는 읽지 못했습니다. Rhino에서 음영(Shaded) 뷰로 한 번 본 뒤 저장하면 렌더 메시가 함께 저장됩니다.');
+    if (hidden) warnings.push('숨긴 레이어의 개체 ' + hidden + '개는 제외했습니다.');
+    try { doc.delete(); } catch (e) { /* 무시 */ }
+    return { objects, scale, warnings };
+  }
+
+  // ───────── 한 덩어리 메시를 연결 요소로 분리 ─────────
+  function splitComponents(pos) {
+    const nV = pos.length / 3;
+    if (nV < 24 || nV > 1200000) return null;
+    const ids = new Int32Array(nV);
+    const map = new Map();
+    let uniq = 0;
+    for (let i = 0; i < nV; i++) {
+      const k = Math.round(pos[i * 3] * 1000) + '_' + Math.round(pos[i * 3 + 1] * 1000) + '_' + Math.round(pos[i * 3 + 2] * 1000);
+      let id = map.get(k);
+      if (id === undefined) { id = uniq++; map.set(k, id); }
+      ids[i] = id;
+    }
+    const parent = new Int32Array(uniq);
+    for (let i = 0; i < uniq; i++) parent[i] = i;
+    const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    const nT = nV / 3;
+    for (let t = 0; t < nT; t++) {
+      const a = find(ids[t * 3]), b = find(ids[t * 3 + 1]), c = find(ids[t * 3 + 2]);
+      if (a !== b) parent[b] = a;
+      const a2 = find(a);
+      if (a2 !== c) parent[find(c)] = a2;
+    }
+    const groups = new Map();
+    for (let t = 0; t < nT; t++) {
+      const r = find(ids[t * 3]);
+      let g = groups.get(r);
+      if (!g) groups.set(r, g = []);
+      g.push(t);
+    }
+    if (groups.size < 2 || groups.size > 4000) return null;
+    const out = [];
+    for (const g of groups.values()) {
+      const p = new Float32Array(g.length * 9);
+      for (let i = 0; i < g.length; i++) p.set(pos.subarray(g[i] * 9, g[i] * 9 + 9), i * 9);
+      out.push(p);
+    }
+    return out;
+  }
+
+  // ───────── 단위·축 ─────────
+  function extent(objects) {
+    const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const o of objects) {
+      const p = o.pos;
+      for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { const v = p[i + k]; if (v < b[k]) b[k] = v; if (v > b[k + 3]) b[k + 3] = v; }
+    }
+    return b;
+  }
+  function guessScale(objects) {
+    const b = extent(objects);
+    const d = Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
+    if (!isFinite(d)) return 1;
+    return d > 2500 ? 0.001 : d > 400 ? 0.0254 : 1;
+  }
+  function scaleBy(model, k) {
+    if (k === 1) return;
+    for (const o of model.objects) { const p = o.pos; for (let i = 0; i < p.length; i++) p[i] *= k; if (o.line) for (let i = 0; i < o.line.length; i++) o.line[i] *= k; }
+  }
+  function setUnit(model, scale) {
+    scaleBy(model, scale / model.unitScale);
+    model.unitScale = scale;
+  }
+  function setUp(model, up) {
+    if (up === model.up) return;
+    for (const o of model.objects) {
+      for (const p of o.line ? [o.pos, o.line] : [o.pos]) {
+        for (let i = 0; i < p.length; i += 3) {
+          const y = p[i + 1], z = p[i + 2];
+          if (up === 'z') { p[i + 1] = z; p[i + 2] = -y; } else { p[i + 1] = -z; p[i + 2] = y; }
+        }
+      }
+    }
+    model.up = up;
+  }
+  // 아주 먼 좌표(측량 좌표 등)는 원점 근처로 옮긴다
+  function recenter(model) {
+    const b = extent(model.objects);
+    if (!isFinite(b[0])) return;
+    const cx = (b[0] + b[3]) / 2, cz = (b[2] + b[5]) / 2;
+    const far = Math.abs(cx) > 500 || Math.abs(cz) > 500;
+    const highY = Math.abs(b[1]) > 200;
+    if (!far && !highY) return;
+    const dy = highY ? b[1] : 0;
+    for (const o of model.objects) { const p = o.pos; for (let i = 0; i < p.length; i += 3) { p[i] -= cx; p[i + 1] -= dy; p[i + 2] -= cz; } }
+    if (model.storeys) for (const s of model.storeys) s.elevation -= dy;
+    model.shifted = true;
+  }
+
+  async function load(file, onProgress) {
+    const ext = extOf(file.name);
+    const tick = async (p, msg) => { if (onProgress) onProgress(p, msg); await new Promise((r) => setTimeout(r, 0)); };
+    if (EXPORT_GUIDE[ext]) { const e = new Error('guide'); e.guide = EXPORT_GUIDE[ext]; e.ext = ext; throw e; }
+    if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 읽을 수 없습니다. IFC, 3DM, OBJ, DAE, GLB, STL, FBX 가운데 하나로 내보내 주세요.');
+    const model = { name: file.name, format: FORMATS[ext], ext, objects: [], storeys: null, warnings: [], materialHint: null, unitScale: 1, up: 'y', unitKnown: true };
+    await tick(0.02, '파일 읽는 중');
+    if (ext === 'ifc') {
+      const text = await file.text();
+      if (text.indexOf('ISO-10303-21') < 0 && text.indexOf('IFC') < 0) throw new Error('IFC 파일 형식이 아닙니다. 압축 형식(.ifczip)이라면 풀어서 .ifc 파일을 올려 주세요.');
+      const r = await root.IfcLite.parseIFC(text, { triangulate: tri2d, tick });
+      model.objects = r.objects; model.storeys = r.storeys; model.warnings = r.warnings; model.materialHint = r.materialHint;
+      if (r.projectName) model.project = r.projectName;
+      if (r.north) model.north = r.north;
+      if (!r.objects.length) throw new Error('IFC 파일에서 건물 요소를 찾지 못했습니다. 내보낼 때 3D 형상(Body)이 포함됐는지 확인하세요.');
+    } else if (ext === '3dm') {
+      await tick(0.1, 'Rhino 읽기 모듈 준비');
+      let rhino;
+      try { rhino = await getRhino(); } catch (e) {
+        throw new Error('이 화면에서는 Rhino 읽기 모듈을 불러올 수 없습니다. Rhino에서 파일 > 선택 개체 내보내기로 OBJ나 glTF(.glb)를 만들어 올려 주세요.');
+      }
+      await tick(0.3, '3DM 형상 변환');
+      const r = read3dm(rhino, new Uint8Array(await file.arrayBuffer()));
+      model.objects = r.objects; model.warnings = r.warnings;
+      model.unitScale = 1; scaleBy(model, r.scale); setUp(model, 'z');
+    } else if (ext === 'obj') {
+      model.objects = parseOBJ(await file.text());
+      model.unitKnown = false;
+    } else if (ext === 'stl') {
+      model.objects = parseSTL(await file.arrayBuffer());
+      model.unitKnown = false; setUp(model, 'z');
+    } else {
+      await tick(0.1, '읽기 모듈 준비');
+      if (ext === 'dae') {
+        await loadScript(THREE_PKG + 'examples/js/loaders/ColladaLoader.js');
+        const res = new THREE.ColladaLoader().parse(await file.text(), '');
+        model.objects = fromScene(res.scene);
+      } else if (ext === 'glb' || ext === 'gltf') {
+        await loadScript(THREE_PKG + 'examples/js/loaders/GLTFLoader.js');
+        const buf = await file.arrayBuffer();
+        const gltf = await new Promise((res, rej) => new THREE.GLTFLoader().parse(buf, '', res, (e) => rej(new Error(ext === 'gltf' ? '.gltf는 별도 .bin 파일이 필요해 읽지 못했습니다. 한 파일로 묶인 .glb로 내보내 주세요.' : 'glTF 파일을 읽지 못했습니다.'))));
+        model.objects = fromScene(gltf.scene);
+      } else if (ext === 'fbx') {
+        await loadScript(THREE_PKG + 'examples/js/libs/fflate.min.js');
+        await loadScript(THREE_PKG + 'examples/js/loaders/FBXLoader.js');
+        model.objects = fromScene(new THREE.FBXLoader().parse(await file.arrayBuffer(), ''));
+        model.unitKnown = false;
+      } else if (ext === '3ds') {
+        await loadScript(THREE_PKG + 'examples/js/loaders/TDSLoader.js');
+        model.objects = fromScene(new THREE.TDSLoader().parse(await file.arrayBuffer(), ''));
+        model.unitKnown = false; setUp(model, 'z');
+      }
+    }
+    model.objects = model.objects.filter((o) => o.pos && o.pos.length >= 9);
+    if (!model.objects.length) throw new Error('파일에서 3D 형상을 찾지 못했습니다. 메시나 솔리드가 들어 있는지 확인하세요.');
+    if (!model.unitKnown) { const k = guessScale(model.objects); scaleBy(model, k); model.unitScale = k; }
+    // 그룹 없이 한 덩어리로 내보낸 모델은 떨어져 있는 조각별로 나눈다
+    if (model.objects.length <= 3) {
+      await tick(0.85, '부재 분리');
+      const next = [];
+      for (const o of model.objects) {
+        const parts = splitComponents(o.pos);
+        if (parts) parts.forEach((p, i) => next.push({ name: o.name + ' #' + (i + 1), layer: o.layer, cat: null, pos: p }));
+        else next.push(o);
+      }
+      if (next.length > model.objects.length) { model.split = next.length; model.objects = next; }
+    }
+    recenter(model);
+    await tick(1, '완료');
+    return model;
+  }
+
+  const api = { load, setUnit, setUp, FORMATS, EXPORT_GUIDE, extOf, parseOBJ, parseSTL, read3dm, splitComponents, extent, tri2d };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.BimLoaders = api;
+})(typeof self !== 'undefined' ? self : this);
