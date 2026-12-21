@@ -265,3 +265,10 @@ a{color:var(--accent)}
 .map-tools b{font:500 12px var(--mono);min-width:54px;text-align:center}
 .map-tools button{min-width:34px;height:34px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink);font-size:14px;cursor:pointer}
 .map-tools button:hover{border-color:var(--ink-2)}
+
+/* 브이월드 지도(독립 홈페이지) */
+.map-leaf{margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden;aspect-ratio:640/460;min-height:320px;background:var(--sunk);isolation:isolate}
+.map-leaf .map-site{cursor:grab}
+.map-layers{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px}
+.map-tools button:disabled{opacity:.4;cursor:default}
+.leaflet-container{font:12px var(--body)}

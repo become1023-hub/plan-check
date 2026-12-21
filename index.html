@@ -209,6 +209,8 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
             <img id="mapImg" alt="대지 주변 지도" width="640" height="460">
             <svg id="mapOver" viewBox="0 0 640 460" role="img" aria-label="지도 위에 겹친 대지 경계와 건물 윤곽"></svg>
           </div>
+          <div class="map-leaf" id="mapLeaf" hidden></div>
+          <div class="map-layers checks-inline" id="mapLayers" hidden></div>
           <div class="map-tools" id="mapTools" hidden>
             <span class="grp"><button type="button" data-map="zout" aria-label="축소">−</button><b id="mapZoom"></b><button type="button" data-map="zin" aria-label="확대">+</button></span>
             <span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button></span>

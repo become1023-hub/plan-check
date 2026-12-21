@@ -123,13 +123,7 @@
       if (!list.length) msg('찾은 곳이 없습니다. 도로명 주소나 가까운 건물 이름으로 다시 찾아 보세요.', 'err');
       else {
         msg('');
-        list.forEach((r) => {
-          const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('b'), a = document.createElement('span');
-          b.type = 'button'; n.textContent = r.name; a.textContent = r.addr; b.append(n, a);
-          b.addEventListener('click', () => pick(r));
-          li.append(b); ul.append(li);
-        });
-        ul.hidden = false;
+        showResults(list, pick);
       }
     } catch (e) { msg(explain(e), 'err'); }
     busy = false;
@@ -164,13 +158,174 @@
     svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
   }
 
+  // ───────────── 독립 홈페이지: 브이월드 지도(Leaflet) ─────────────
+  // 요청 형식은 브이월드 API 레퍼런스(WMTS, WMS 2.0, 검색 2.0)를 확인하고 실제 호출로 맞췄다(2026-12-21).
+  const VW = 'https://api.vworld.kr/req/';
+  const OVERLAYS = [
+    { id: 'cad', name: '지적도', layers: 'lp_pa_cbnd_bubun,lp_pa_cbnd_bonbun', styles: 'lp_pa_cbnd_bubun_line,lp_pa_cbnd_bonbun_line', op: 1, on: true },
+    { id: 'zone', name: '용도지역', layers: 'lt_c_uq111,lt_c_uq112,lt_c_uq113,lt_c_uq114', op: 0.55 },
+    { id: 'dist', name: '용도지구(경관·고도·방화·방재)', layers: 'lt_c_uq121,lt_c_uq123,lt_c_uq124,lt_c_uq125', op: 0.6 },
+    { id: 'dup', name: '지구단위계획', layers: 'lt_c_upisuq161', op: 0.5 },
+    { id: 'etc', name: '개발제한·교육환경·국가유산 보호구역', layers: 'lt_c_ud801,lt_c_uo101,lt_c_uo301', op: 0.5 }
+  ];
+  let L = null, map = null, baseL = null, hybL = null, ovL = {}, shapes = null, leafP = null;
+  function loadLeaflet() {
+    if (leafP) return leafP;
+    leafP = new Promise((res, rej) => {
+      if (root.L && root.L.map) return res(root.L);
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+      const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+      js.onload = () => (root.L && root.L.map ? res(root.L) : rej(new Error('leaflet')));
+      js.onerror = () => rej(new Error('leaflet'));
+      document.head.appendChild(js);
+    });
+    return leafP;
+  }
+  // 브이월드 검색은 다른 출처의 fetch를 허용하지 않아 callback 방식으로 부른다
+  function jsonp(url) {
+    return new Promise((res, rej) => {
+      const cb = '__vw' + Math.random().toString(36).slice(2), s = document.createElement('script');
+      const done = (f, v) => { clearTimeout(t); try { delete root[cb]; } catch (e) { root[cb] = undefined; } s.remove(); f(v); };
+      const t = setTimeout(() => done(rej, new Error('timeout')), 9000);
+      root[cb] = (d) => done(res, d);
+      s.onerror = () => done(rej, new Error('network'));
+      s.src = url + '&callback=' + cb;
+      document.head.appendChild(s);
+    });
+  }
+  async function webSearch(q) {
+    const base = VW + 'search?service=search&request=search&version=2.0&crs=EPSG:4326&size=5&page=1&format=json&errorformat=json&key=' + encodeURIComponent(CFG.vworldKey) + '&query=' + encodeURIComponent(q.slice(0, 120));
+    const runs = await Promise.all(['&type=address&category=road', '&type=address&category=parcel', '&type=place'].map((x) => jsonp(base + x).catch(() => null)));
+    if (runs.every((r) => !r)) throw new Error('network');
+    const out = [], seen = new Set();
+    for (const r of runs) {
+      const items = r && r.response && r.response.status === 'OK' && r.response.result && r.response.result.items;
+      if (!Array.isArray(items)) continue;
+      for (const it of items) {
+        const lat = +(it.point && it.point.y), lng = +(it.point && it.point.x), a = it.address || {};
+        if (!isFinite(lat) || !isFinite(lng) || !lat || !lng) continue;
+        const name = String(it.title || a.road || a.parcel || '').slice(0, 120), addr = String(it.title ? a.road || a.parcel || '' : [a.parcel, a.bldnm].filter(Boolean).join(' · ')).slice(0, 160);
+        const k = lat.toFixed(5) + ',' + lng.toFixed(5) + name;
+        if (!seen.has(k)) { seen.add(k); out.push({ name, addr, lat, lng }); }
+      }
+    }
+    return out.slice(0, 9);
+  }
+  const DEF = { lat: 37.5664, lng: 126.9778 };
+  // 대지 좌표(m, 정북이 위) → 위도·경도. 기준점은 고른 위치 + 옮긴 거리
+  function toLL(p) {
+    const s = st(), c = center(), e = p[0] - c[0] + (+s.ox || 0), n = p[1] - c[1] + (+s.oy || 0);
+    return [s.lat + n / 111320, s.lng + e / (111320 * Math.cos(s.lat * Math.PI / 180))];
+  }
+  function webDraw() {
+    if (!map) return;
+    if (shapes) { shapes.remove(); shapes = null; }
+    const s = st();
+    if (!s || !isFinite(s.lat) || !geo || !geo.ok) { webTools(); return; }
+    shapes = L.layerGroup();
+    L.polygon(geo.poly.map(toLL), { color: '#ffffff', weight: 6, opacity: 0.9, fill: false, interactive: false }).addTo(shapes);
+    const site = L.polygon(geo.poly.map(toLL), { color: '#16202e', weight: 2.5, fillColor: '#1f55d6', fillOpacity: 0.08, className: 'map-site' }).addTo(shapes);
+    L.polygon(geo.bld.map(toLL), { color: '#123a9c', weight: 1.5, fillColor: '#1f55d6', fillOpacity: 0.45, interactive: false }).addTo(shapes);
+    for (const e of geo.E) if (e.t !== 'lot') L.polyline([toLL(e.a), toLL(e.b)], { color: e.t === 'road' ? '#d97706' : '#2f9e56', weight: 5, interactive: false }).addTo(shapes);
+    // 대지를 끌어서 옮기기
+    site.on('mousedown', (ev) => {
+      const s0 = st(), a = ev.latlng, ox = +s0.ox || 0, oy = +s0.oy || 0, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180);
+      map.dragging.disable();
+      const move = (m) => { s0.ox = ox + (m.latlng.lng - a.lng) * kc; s0.oy = oy + (m.latlng.lat - a.lat) * k; site.setLatLngs(geo.poly.map(toLL)); };
+      const end = () => { map.off('mousemove', move); map.dragging.enable(); io.set(s0); webDraw(); };
+      map.on('mousemove', move); map.once('mouseup', end);
+      if (ev.originalEvent) ev.originalEvent.preventDefault();
+    });
+    shapes.addTo(map);
+    webTools();
+  }
+  function setBase() {
+    const s = st() || {}, sat = s.style === 'sat', key = encodeURIComponent(CFG.vworldKey);
+    if (baseL) baseL.remove(); if (hybL) { hybL.remove(); hybL = null; }
+    const opt = { minZoom: 6, maxNativeZoom: 19, maxZoom: 21, attribution: '지도 © 브이월드(국토교통부)' };
+    baseL = L.tileLayer(VW + 'wmts/1.0.0/' + key + '/' + (sat ? 'Satellite' : 'Base') + '/{z}/{y}/{x}.' + (sat ? 'jpeg' : 'png'), opt).addTo(map);
+    if (sat) hybL = L.tileLayer(VW + 'wmts/1.0.0/' + key + '/Hybrid/{z}/{y}/{x}.png', opt).addTo(map);
+    baseL.setZIndex(1); if (hybL) hybL.setZIndex(2);
+  }
+  function setOverlay(o, on) {
+    if (ovL[o.id]) { ovL[o.id].remove(); delete ovL[o.id]; }
+    if (!on) return;
+    ovL[o.id] = L.tileLayer.wms(VW + 'wms', { layers: o.layers, styles: o.styles || o.layers, format: 'image/png', transparent: true, version: '1.3.0', key: CFG.vworldKey, domain: CFG.vworldDomain || location.origin + location.pathname, opacity: o.op, minZoom: o.id === 'cad' ? 15 : 9, maxZoom: 21, tileSize: 512, zIndex: 5 }).addTo(map);
+  }
+  function webTools() {
+    const s = st(), has = !!(s && isFinite(s.lat));
+    $('mapStyleBtn').textContent = s && s.style === 'sat' ? '일반 지도' : '위성 사진';
+    document.querySelectorAll('#mapTools [data-need="site"]').forEach((b) => { b.disabled = !has || !geo || !geo.ok; });
+    $('mapCap').textContent = !geo || !geo.ok ? '대지 경계가 있어야 지도 위에 겹쳐 그립니다. 위의 대지 조건에서 대지 경계를 먼저 넣으세요.'
+      : has ? (s.name ? s.name + ' · ' : '') + '파란 면이 건물, 굵은 테두리가 대지 경계, 주황 선이 도로로 지정한 변입니다. 대지를 끌거나 화살표로 옮겨 지적도의 필지에 맞추고, 방향이 어긋나면 위의 정북 방향 값을 고치세요. 지적도는 가까이 확대해야 나옵니다.'
+        : '주소를 찾거나, 지도를 움직인 뒤 "지도 가운데에 대지 놓기"를 누르면 대지 경계와 건물 윤곽을 지도에 겹쳐 그립니다.';
+  }
+  async function webStart() {
+    if (map || !CFG.vworldKey) return;
+    try { L = await loadLeaflet(); } catch (e) { msg('지도 그리기 도구를 불러오지 못했습니다. 잠시 뒤에 새로 고쳐 보세요.', 'err'); return; }
+    const s = st(), box = $('mapLeaf');
+    box.hidden = false;
+    map = L.map(box, { center: s && isFinite(s.lat) ? [s.lat, s.lng] : [DEF.lat, DEF.lng], zoom: s && isFinite(s.lat) ? s.zoom || 18 : 12, zoomSnap: 0.5, scrollWheelZoom: true });
+    L.control.scale({ imperial: false }).addTo(map);
+    setBase();
+    const saved = (s && s.ov) || {};
+    $('mapLayers').innerHTML = OVERLAYS.map((o) => '<label class="chk"><input type="checkbox" data-ov="' + o.id + '"' + ((o.id in saved ? saved[o.id] : o.on) ? ' checked' : '') + '>' + o.name + '</label>').join('');
+    $('mapLayers').hidden = false;
+    for (const o of OVERLAYS) setOverlay(o, o.id in saved ? saved[o.id] : !!o.on);
+    $('mapLayers').addEventListener('change', (e) => {
+      const id = e.target && e.target.dataset && e.target.dataset.ov, o = OVERLAYS.find((x) => x.id === id); if (!o) return;
+      setOverlay(o, e.target.checked);
+      const cur = st() || { style: 'map' }; cur.ov = Object.assign({}, cur.ov, { [id]: e.target.checked }); io.set(cur);
+    });
+    map.on('zoomend', () => { const cur = st(); if (cur && isFinite(cur.lat)) { cur.zoom = map.getZoom(); io.set(cur); } });
+    $('mapTools').innerHTML = '<span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button></span>' +
+      '<span class="grp"><button type="button" data-map="here">지도 가운데에 대지 놓기</button></span>' +
+      '<span class="grp"><span class="lab">대지 옮기기</span><button type="button" data-map="w" data-need="site" aria-label="서쪽으로">←</button><button type="button" data-map="n" data-need="site" aria-label="북쪽으로">↑</button><button type="button" data-map="s" data-need="site" aria-label="남쪽으로">↓</button><button type="button" data-map="e" data-need="site" aria-label="동쪽으로">→</button><button type="button" data-map="fit" data-need="site">대지로 이동</button></span>';
+    $('mapTools').hidden = false;
+    msg('');
+    webDraw();
+    setTimeout(() => map && map.invalidateSize(), 60);
+  }
+  function webAct(k) {
+    if (!map) return;
+    let s = st();
+    if (k === 'style') { s = s || {}; s.style = s.style === 'sat' ? 'map' : 'sat'; io.set(s); setBase(); webTools(); return; }
+    if (k === 'here') { const c = map.getCenter(); io.set(Object.assign({ style: 'map' }, s, { lat: c.lat, lng: c.lng, zoom: map.getZoom(), ox: 0, oy: 0, name: (s && s.name) || '' })); webDraw(); return; }
+    if (!s || !isFinite(s.lat)) return;
+    if (k === 'fit') { if (shapes && geo && geo.ok) map.fitBounds(L.latLngBounds(geo.poly.map(toLL)).pad(0.8)); return; }
+    const step = map.getZoom() >= 19 ? 0.5 : map.getZoom() >= 17 ? 1 : 5;
+    s.ox = (+s.ox || 0) + (k === 'e' ? step : k === 'w' ? -step : 0); s.oy = (+s.oy || 0) + (k === 'n' ? step : k === 's' ? -step : 0);
+    io.set(s); webDraw();
+  }
+  async function webFind(q) {
+    if (busy) return;
+    busy = true; msg('찾는 중입니다.'); $('mapResults').hidden = true;
+    try {
+      const list = await webSearch(q);
+      if (!list.length) msg('찾은 곳이 없습니다. 도로명 주소, 지번 주소, 가까운 건물 이름으로 다시 찾아 보세요.', 'err');
+      else { msg(''); showResults(list, (r) => { $('mapResults').hidden = true; io.set(Object.assign({ style: 'map' }, st(), { lat: r.lat, lng: r.lng, name: r.name, zoom: 18, ox: 0, oy: 0 })); map.setView([r.lat, r.lng], 18); webDraw(); }); }
+    } catch (e) { msg('브이월드 검색에 연결하지 못했습니다. 잠시 뒤에 다시 시도하세요.', 'err'); }
+    busy = false;
+  }
+  function showResults(list, onPick) {
+    const ul = $('mapResults'); ul.textContent = '';
+    list.forEach((r) => {
+      const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('b'), a = document.createElement('span');
+      b.type = 'button'; n.textContent = r.name; a.textContent = r.addr; b.append(n, a);
+      b.addEventListener('click', () => onPick(r));
+      li.append(b); ul.append(li);
+    });
+    ul.hidden = false;
+  }
+
   const api = {
     init(o) {
       io = o;
       if (WEB) {
-        $('mapHint').textContent = '실제 지도 위에 대지 경계와 건물 윤곽을 겹쳐 보는 자리입니다.';
-        $('mapSearch').hidden = true;
-        msg('브이월드 지도를 연결하는 중입니다. 인증키를 넣으면 이 자리에 배경지도와 지적도, 용도지역이 표시됩니다.');
+        $('mapHint').textContent = '주소를 찾아 브이월드 지도 위에 대지 경계와 건물 윤곽을 겹쳐 봅니다. 지적도와 용도지역, 용도지구, 지구단위계획구역을 켜서 대지에 걸린 규제를 지도에서 확인할 수 있습니다.';
+        if (!CFG.vworldKey) { $('mapSearch').hidden = true; msg('브이월드 인증키가 설정되지 않아 지도를 표시하지 못합니다.'); return; }
+        $('mapSearch').addEventListener('submit', (e) => { e.preventDefault(); const q = $('mapQ').value.trim(); if (q && map) webFind(q); });
+        $('mapTools').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-map]'); if (b) webAct(b.dataset.map); });
         return;
       }
       $('mapSearch').addEventListener('submit', (e) => { e.preventDefault(); const q = $('mapQ').value.trim(); if (q) search(q); });
@@ -178,9 +333,9 @@
       bindDrag();
     },
     // 대지 형상이 바뀔 때마다
-    update(g) { geo = g; if (started && !WEB) { drawOverlay(); tools(); } },
+    update(g) { geo = g; if (!started) return; if (WEB) webDraw(); else { drawOverlay(); tools(); } },
     // 대지 분석 탭이 열릴 때: 저장해 둔 위치가 있으면 지도를 다시 받는다
-    show() { started = true; if (WEB) return; const s = st(); if (s && isFinite(s.lat)) load(); else { $('mapView').hidden = true; tools(); } },
+    show() { started = true; if (WEB) { if (map) { setTimeout(() => map.invalidateSize(), 30); webDraw(); } else webStart(); return; } const s = st(); if (s && isFinite(s.lat)) load(); else { $('mapView').hidden = true; tools(); } },
     parseSearch, imageOf, mpp, explain
   };
   root.BimSiteMap = api;
