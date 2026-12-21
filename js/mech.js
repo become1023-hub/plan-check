@@ -258,7 +258,7 @@
     const Cs = Math.max(0.01, Math.min(SDS / (ls.R / g.IE), SD1 / ((ls.R / g.IE) * Ta)));
     const V = Cs * Wd, Mot = V * H * 2 / 3, e = Mot / Math.max(Wd, 1), core = Math.max(f.W, 1) / 6;
     const st = [
-      { k: '지진 조건', f: '지진구역 Ⅰ(Z = 0.11) 가정, S = 2Z, 지반 ' + sc + '(' + (EQ.scName[sc] || '') + ')', v: 'S = ' + S + ', Fa = ' + r2(Fa) + ', Fv = ' + r2(Fv), ref: 'KDS 41 17 00 · 지반 종류는 가정' },
+      { k: '지진 조건', f: '지진구역 Ⅰ(Z = 0.11) 가정, S = 2Z, 지반 ' + sc + '(' + (EQ.scName[sc] || '') + ')', v: 'S = ' + S + ', Fa = ' + r2(Fa) + ', Fv = ' + r2(Fv), ref: 'KDS 41 17 00 · 지반 종류는 고른 기초 지반에 따라 자동' },
       { k: '설계 가속도', f: 'S_DS = S × 2.5 × Fa × 2/3, S_D1 = S × Fv × 2/3', v: 'S_DS = ' + r3(SDS) + ', S_D1 = ' + r3(SD1), ref: 'KDS 41 17 00' },
       { k: '내진설계범주', f: '내진등급 ' + g.g + ' (중요도계수 ' + g.IE + ')', v: '범주 ' + cat, ref: 'KDS 41 17 00 · 구조기준 규칙 별표 11(중요도 ' + g.imp + ')' },
       { k: '고유주기', f: 'Ta = Ct·hn^x (' + ls.Ct + ', ' + ls.x + ')', v: r2(Ta) + ' 초', ref: 'KDS 41 17 00' },
@@ -324,7 +324,209 @@
     return m;
   }
 
-  const api = { calc, beam, column, loads, liveRed, seismic, slab, truss, rect, hsec, box, deflW, deflP, BEAM, EcOf, RnOf, fckOf, kindOf };
+  // ───────── 부재별 단면 계산표 ─────────
+  // 대표 부재 하나가 아니라 스팬 묶음마다 보(슬래브·트러스), 층 구간마다 기둥·내력벽, 전단벽, 지하 외벽, 기초를 모두 계산한다.
+  // row: { g 부재 종류, name, n 수량, need 필요한 단면, model 모델의 단면, st 판정, tag 계산|가정, steps, title, dup 다른 카드에서 이미 판정한 행 }
+  const mmT = (v) => n0(v * 1000) + ' mm';
+  function rcColSide(Pu, fck) {
+    const c = MT.conc, sig = 0.80 * c.phiC * (0.85 * fck * (1 - c.rhoCol) + c.fy * c.rhoCol);
+    return { side: Math.max(0.4, up(Math.sqrt(Pu / (sig * 1000)), 0.05)), sig };
+  }
+  // 뚫림(2방향) 전단 — KDS 14 20 22 4.11: Vc = vc·b0·d, vc = λ·ks·kbo·fte·cotψ·(cu/d)
+  // ks = (300/d)^0.25 (0.75~1.1), kbo = 4/√(αs·b0/d) ≤ 1.25(내부 기둥 αs 1.0), fte = 0.2√fck, fcc = (2/3)fck,
+  // cotψ = √(fte(fte + fcc))/fte, cu = d[25√(ρ/fck) − 300ρ/fck], ρ는 0.005(하한)로 둔다. Vc ≤ 0.58·fck·b0·cu
+  // 위험단면은 슬래브가 기둥면에서 d/2, 기초판이 0.75d
+  function punchCap(c, d, fck, footing) {
+    const dm = d * 1000, per = c + (footing ? 1.5 : 1.0) * d, b0 = 4 * per * 1000, rho = 0.005;
+    const ks = clamp(Math.pow(300 / dm, 0.25), 0.75, 1.1), kbo = Math.min(1.25, 4 / Math.sqrt(b0 / dm));
+    const fte = 0.2 * Math.sqrt(fck), fcc = 2 / 3 * fck, cot = Math.sqrt(fte * (fte + fcc)) / fte, cu = dm * (25 * Math.sqrt(rho / fck) - 300 * rho / fck);
+    const vc = ks * kbo * fte * cot * cu / dm;
+    return { Vc: Math.min(vc * b0 * dm, 0.58 * fck * b0 * cu) / 1000, vc, per, ks, kbo };
+  }
+  function punchD(Pu, qu, c, fck, d0, footing) {
+    let d = d0, r = null, Vu = 0;
+    for (let i = 0; i < 600; i++) {
+      r = punchCap(c, d, fck, footing); Vu = Math.max(0, Pu - qu * r.per * r.per);
+      if (0.75 * r.Vc >= Vu) break;
+      d += 0.01;
+    }
+    return { d, Vu, cap: 0.75 * r.Vc, vc: r.vc, ks: r.ks, kbo: r.kbo };
+  }
+  function schedule(f, use, sys, soil, sp, m, d) {
+    const rows = [], ld = m.ld, fck = m.fck, kind = m.kind, B = m.B;
+    const add = (r) => { rows.push(Object.assign({ n: '', model: '', st: 'info', tag: '계산', steps: [] }, r)); };
+    const cmp = (model, need) => (model >= 0.85 * need ? 'ok' : model >= 0.6 * need ? 'warn' : 'bad');
+    const fromModel = f.spanSrc === 'model' && f.spanGroups && f.spanGroups.length > 0;
+    const hasBeam = !!sys.beam && sys.id !== 'truss';
+    const modular = sys.id === 'modular';
+    const trib = sp.typ * B;
+    const ab = (f.floors || []).filter((x) => !x.below), useFl = ab.length === f.nAbove && f.nAbove > 0;
+    const tiersA = (f.colTiers || []).filter((x) => !x.below), tiersB = (f.colTiers || []).filter((x) => x.below);
+    const useM = tiersA.length === f.nAbove && f.spanSrc !== 'assume';
+    const rep = m.beam || m.truss, repH = rep ? rep.h : m.slabT;
+    const fhOf = (i) => (useFl ? ab[i].h : f.fhTyp || 3);
+    const tierName = (a, b) => (a === b ? (a + 1) + '층' : (a + 1) + '~' + (b + 1) + '층');
+
+    // 1) 스팬 묶음마다 보·트러스·슬래브
+    let groups;
+    if (fromModel) {
+      // 3 m 미만은 기둥과 코어 벽 사이처럼 보를 따로 걸지 않는 짧은 간격이라 뺀다
+      const big = f.spanGroups.filter((g) => g.L >= 3), src = big.length ? big : f.spanGroups;
+      const top = src.slice().sort((a, b) => b.n - a.n).slice(0, 7), longest = src[0];
+      if (top.indexOf(longest) < 0) top.push(longest);
+      groups = top.sort((a, b) => b.L - a.L);
+    } else groups = sp.max > sp.typ * 1.05 ? [{ L: sp.max, n: 0 }, { L: sp.typ, n: 0 }] : [{ L: sp.typ, n: 0 }];
+    const nearBeam = (L) => { let best = null; for (const g of (f.beamGroups || [])) if (Math.abs(g.L - L) <= 0.8 && (!best || Math.abs(g.L - L) < Math.abs(best.L - L))) best = g; return best; };
+    if (!modular) for (const g of groups) {
+      const nTxt = g.n ? g.n + '곳' : '', dup = Math.abs(g.L - sp.typ) < 0.26;
+      if (hasBeam) {
+        const b = beam(sys, ld, fck, m.slabT, { L: g.L, B, kind });
+        const bg = nearBeam(g.L); let model = '', st = 'info';
+        if (bg) { const tot = b.mat === 'rc' ? bg.h + (f.slabT || 0) : bg.h; model = '춤 ' + mmT(tot) + (b.mat === 'rc' && f.slabT ? ' (슬래브 포함)' : ''); st = tot >= 0.75 * b.h ? 'ok' : 'warn'; }
+        if (b.over && st !== 'warn') st = 'warn';
+        add({ g: '보', name: '스팬 ' + r1(g.L) + ' m', n: nTxt, need: (b.mat === 'rc' ? '보 ' + b.sec.name + ' mm' : b.sec.name) + (b.over ? ' (기성 형강 범위 초과)' : ''), model, st, steps: b.steps, title: '스팬 ' + r1(g.L) + ' m, 부담 폭 ' + r1(B) + ' m인 보', dup });
+      } else if (sys.id === 'truss') {
+        const t = truss(sys, ld, g.L, B);
+        add({ g: '트러스', name: '스팬 ' + r1(g.L) + ' m', n: nTxt, need: '춤 ' + r2(t.d) + ' m · 현재 ' + n0(t.A / 100) + ' cm²', steps: t.steps, title: '스팬 ' + r1(g.L) + ' m, 간격 ' + r1(B) + ' m인 트러스', dup });
+      } else {
+        const s = slab(sys, use, ld, g.L, fck); let model = '', st = 'info';
+        if (f.slabT) { model = mmT(f.slabT); st = f.slabT >= 0.85 * s.h ? 'ok' : 'warn'; }
+        add({ g: '슬래브', name: '스팬 ' + r1(g.L) + ' m', n: nTxt, need: '두께 ' + mmT(s.h), model, st, steps: s.steps, title: '스팬 ' + r1(g.L) + ' m인 슬래브(폭 1 m)', dup });
+      }
+    }
+    if (hasBeam || sys.id === 'truss') {
+      let model = '', st = 'info';
+      if (f.slabT) { model = mmT(f.slabT); st = f.slabT >= 0.8 * m.slabT ? 'ok' : 'warn'; }
+      add({ g: '슬래브', name: sys.mat === 'timber' ? '바닥판(CLT)' : '바닥 슬래브', need: '두께 ' + mmT(m.slabT), model, st, tag: '가정',
+        steps: [{ k: '두께', f: sys.slab ? '스팬 ÷ ' + sys.slab + ', 최소 ' + mmT(sys.slabMin) : '이 형식의 통상 두께', v: mmT(m.slabT), ref: '문헌·가정' }], title: '보 위에 얹는 바닥판의 두께' });
+    }
+
+    // 2) 기둥: 층마다 계산해 같은 단면이 이어지는 층끼리 묶는다
+    let c1 = null, lowSide = 0, PuLow = 0, PsLow = 0;
+    if (!sys.bearing && !modular && m.col) {
+      const list = [];
+      for (let i = 0; i < f.nAbove; i++) {
+        const c = column(sys, ld, { trib, n: f.nAbove - i, beamSelfKpa: m.beamSelfKpa, fck, lu: Math.max(2, fhOf(i) - repH), braced: m.hasCore || f.mode === 'mass' });
+        list.push({ c, key: c.mat === 'steel' ? c.sec.name : n0(c.side * 1000), size: useM ? tiersA[i].size : null, cnt: useM ? tiersA[i].n : 0 });
+      }
+      c1 = list.length ? list[0].c : m.col;
+      const secTxt = (c) => (c.mat === 'steel' ? c.sec.name : n0(c.side * 1000) + ' × ' + n0(c.side * 1000) + ' mm');
+      const judge = (c, size) => (c.mat === 'steel' ? (size < 0.6 * c.side ? 'warn' : 'ok') : cmp(size, c.side));
+      let a = 0;
+      while (a < list.length) {
+        let b = a; while (b + 1 < list.length && list[b + 1].key === list[a].key) b++;
+        const c = list[a].c, part = list.slice(a, b + 1), sizes = part.map((x) => x.size).filter((x) => x), cnt = Math.max.apply(null, part.map((x) => x.cnt));
+        let model = '', st = 'info';
+        if (sizes.length) { const ms = Math.min.apply(null, sizes); model = '폭 ' + mmT(ms); st = judge(c, ms); }
+        add({ g: '기둥', name: tierName(a, b) + ' 내부 기둥', n: cnt ? '층당 ' + cnt + '개' : '', need: secTxt(c), model, st, steps: c.steps, title: (a + 1) + '층 내부 기둥(위로 ' + (f.nAbove - a) + '개 층을 받침)', dup: a === 0 });
+        a = b + 1;
+      }
+      for (const pos of [['외곽', 0.5], ['모서리', 0.25]]) {
+        const c = column(sys, ld, { trib: trib * pos[1], n: f.nAbove, beamSelfKpa: m.beamSelfKpa, fck, lu: Math.max(2, fhOf(0) - repH), braced: m.hasCore || f.mode === 'mass' });
+        add({ g: '기둥', name: '1층 ' + pos[0] + ' 기둥', need: secTxt(c), tag: '가정', steps: c.steps, title: '부담 면적을 내부 기둥의 ' + (pos[1] * 100) + '%로 본 ' + pos[0] + ' 기둥(외벽 무게는 넣지 않음)' });
+      }
+      lowSide = c1.side; PuLow = c1.Pu; PsLow = c1.Ps;
+      if (f.nBelow > 0) {
+        PuLow = c1.Pu + f.nBelow * trib * (1.2 * 12 + 1.6 * 4); PsLow = c1.Ps + f.nBelow * trib * 16;
+        const r = rcColSide(PuLow, fck); lowSide = r.side;
+        const low = tiersB.length === f.nBelow && useM ? tiersB.map((x) => x.size).filter((x) => x) : [];
+        let model = '', st = 'info';
+        if (low.length) { const ms = Math.min.apply(null, low); model = '폭 ' + mmT(ms); st = cmp(ms, r.side); }
+        add({ g: '기둥', name: '지하 ' + f.nBelow + '층 기둥', need: n0(r.side * 1000) + ' × ' + n0(r.side * 1000) + ' mm', model, st, tag: '가정', title: '가장 아래 지하층의 철근콘크리트 기둥', steps: [
+          { k: '축력', f: '1층 기둥 축력 ' + n0(c1.Pu) + ' kN + 지하 ' + f.nBelow + '개 층 × ' + n0(trib) + ' ㎡ × (1.2 × 12 + 1.6 × 4)', v: 'Pu = ' + n0(PuLow) + ' kN', ref: '가정(지하층 고정 12 · 활 4 kN/㎡)' },
+          { k: '필요한 단면', f: 'Pu ≤ 0.80φ[0.85fck(Ag − Ast) + fy·Ast]', v: '콘크리트 ' + fck + ' MPa, 철근 2% → ' + n0(r.side * 1000) + ' × ' + n0(r.side * 1000) + ' mm', ref: '강도설계(φ 0.65) · 철근비는 가정' }] });
+      }
+    }
+
+    // 3) 내력벽(벽식): 층 구간마다 두께 — KDS 14 20 72 실용설계법
+    let wallLow = null;
+    if (sys.bearing && !modular) {
+      const s = sp.typ, list = [];
+      for (let i = 0; i < f.nAbove; i++) {
+        const n = f.nAbove - i, wu = n * s * (1.2 * (ld.D0 + ld.vert) + 1.6 * ld.L), ws = n * s * (ld.D0 + ld.vert + ld.L), lc = Math.max(2, fhOf(i) - m.slabT);
+        let h = 0.15;
+        for (let k = 0; k < 200; k++) { const cap = 0.55 * MT.conc.phiC * fck * h * 1000 * (1 - Math.pow(lc / (32 * h), 2)); if (cap >= wu) break; h += 0.01; }
+        const hMin = Math.max(0.2, up(lc / 25, 0.01)); h = Math.max(up(h, 0.01), hMin);
+        list.push({ n, wu, ws, lc, h, key: n0(h * 1000) });
+      }
+      let a = 0;
+      while (a < list.length) {
+        let b = a; while (b + 1 < list.length && list[b + 1].key === list[a].key) b++;
+        const w = list[a]; let model = '', st = 'info';
+        if (a === 0 && f.wallThk) { model = '두께 ' + mmT(f.wallThk); st = cmp(f.wallThk, w.h); }
+        add({ g: '내력벽', name: tierName(a, b) + ' 내력벽', need: '두께 ' + mmT(w.h), model, st, title: (a + 1) + '층 내력벽(위로 ' + w.n + '개 층을 받침, 벽 간격 ' + r1(s) + ' m)', steps: [
+          { k: '벽이 받는 하중', f: 'w = 층수 × 벽 간격 × (1.2D + 1.6L), D = ' + r1(ld.D0 + ld.vert) + ' · L = ' + r1(ld.L) + ' kN/㎡', v: n0(w.wu) + ' kN/m', ref: 'KDS 41 12 00 · 활하중 저감은 넣지 않음' },
+          { k: '필요한 두께', f: 'φPn = 0.55φ·fck·Ag·[1 − (k·lc / 32h)²], φ 0.65, k 1.0, lc ' + r2(w.lc) + ' m', v: mmT(w.h), ref: 'KDS 14 20 72 실용설계법(k는 회전이 구속되지 않은 경우의 1.0)' },
+          { k: '최소 두께', f: 'lc/25 이상, 시공성과 차음을 고려해 200 mm 이상', v: mmT(Math.max(0.2, up(w.lc / 25, 0.01))), ref: '기준 · 200 mm는 가정' }] });
+        a = b + 1;
+      }
+      wallLow = list[0] || null;
+    }
+
+    // 4) 전단벽·코어: 지진 밑면전단력을 벽 단면이 받는다고 보고 평균 전단응력을 본다
+    if (m.eq && f.fpA > 0 && (f.wallRatioU > 0 || f.wallRatioV > 0) && !modular) {
+      const V = m.eq.V, vc = 0.75 * Math.sqrt(fck) / 6, lo = Math.min(f.wallRatioU || 0, f.wallRatioV || 0), Aw = lo * f.fpA, needA = V / (vc * 1000);
+      if (Aw > 0.05) {
+        const v = V / (Aw * 1000); let st = v <= vc ? 'ok' : v <= 3 * vc ? 'warn' : 'bad';
+        if (!sys.bearing && st === 'bad') st = 'warn';
+        add({ g: '전단벽', name: '코어·전단벽(벽이 적은 방향)', need: '벽 단면적 ' + r1(needA) + ' ㎡ 이상', model: r1(Aw) + ' ㎡', st, tag: '가정', title: '지진 밑면전단력을 한 방향의 벽이 모두 받는다고 본 평균 전단응력', steps: [
+          { k: '밑면전단력', f: '지진 하중 계산의 V', v: n0(V) + ' kN', ref: 'KDS 41 17 00' },
+          { k: '벽 단면적', f: '1층에서 한 방향으로 놓인 벽의 길이 × 두께(적은 쪽)', v: r1(Aw) + ' ㎡', ref: '모델' },
+          { k: '평균 전단응력', f: 'v = V / Aw', v: r2(v) + ' MPa', ref: BK(4) },
+          { k: '콘크리트 전단강도', f: 'φ·√fck / 6 (φ 0.75, 전단철근 제외)', v: r2(vc) + ' MPa ' + (v <= vc ? '≥ v' : '< v — 전단철근이나 벽 추가 필요'), ref: 'KDS 14 20 22 4.2의 1방향 전단 간략식(벽체 전용 식보다 작게 봄) · 벽이 전단력을 모두 받는다는 것은 가정' }] });
+      } else add({ g: '전단벽', name: '코어·전단벽', need: '벽 단면적 ' + r1(needA) + ' ㎡ 이상(한 방향)', model: '한 방향에 벽 없음', st: sys.bearing ? 'warn' : 'info', tag: '가정', title: '한 방향에 벽이 없어 그 방향의 횡력은 골조가 받습니다', steps: [{ k: '밑면전단력', f: '지진 하중 계산의 V', v: n0(V) + ' kN', ref: 'KDS 41 17 00' }] });
+    }
+
+    // 5) 지하 외벽: 층 사이를 세로로 걸친 1 m 폭 슬래브로 보고 토압을 싣는다
+    if (f.nBelow > 0 && f.depth > 0) {
+      const hB = f.depth / f.nBelow, K0 = 0.5, gam = 18, q = 10, pTop = K0 * (gam * (f.depth - hB) + q), pBot = K0 * (gam * f.depth + q), pAvg = (pTop + pBot) / 2;
+      const Mu = 1.6 * pAvg * hB * hB / 8, Rn = RnOf(fck, 0.005), dd = Math.sqrt(Mu * 1e6 / (MT.conc.phiB * Rn * 1000)) / 1000, t = Math.max(0.3, up(dd + 0.06, 0.05));
+      add({ g: '지하 외벽', name: '지하 ' + f.nBelow + '층 외벽', need: '두께 ' + mmT(t), tag: '가정', title: '가장 깊은 지하층의 외벽(층고 ' + r1(hB) + ' m, 깊이 ' + r1(f.depth) + ' m)', steps: [
+        { k: '토압', f: 'p = K0 × (γ·z + q), K0 0.5 · γ 18 kN/㎥ · 지표 하중 q 10 kN/㎡', v: '위 ' + r1(pTop) + ' ~ 아래 ' + r1(pBot) + ' kN/㎡', ref: '가정(정지토압, 지하수압 제외)' },
+        { k: '휨모멘트', f: 'M = 1.6 × 평균 토압 × h² / 8 (위아래 슬래브에 걸친 단순보, 폭 1 m)', v: r1(Mu) + ' kN·m', ref: BK(5) + ' · KDS 41 12 00' },
+        { k: '필요한 두께', f: 'd = √(M / (φ·Rn·b)), 철근비 0.5% 가정, 흙에 닿는 면 피복 60 mm', v: n0(dd * 1000) + ' + 60 → ' + mmT(t), ref: '강도설계 · 기준의 지하 외벽 최소 두께는 200 mm, 방수와 시공을 고려해 300 mm 이상으로 봄(가정)' }] });
+    }
+
+    // 6) 기초
+    if (d) {
+      const qa = soil.qa;
+      if (d.foundType === 'pile') {
+        const per = c1 ? Math.max(1, Math.ceil(PsLow / D.UNIT.pileCap)) : 0;
+        add({ g: '기초', name: '말뚝 기초', need: (per ? '기둥마다 ' + per + '본 · ' : '') + '전체 약 ' + n0(d.piles) + '본', tag: '가정', title: '말뚝 수', steps: [
+          { k: '건물 무게', f: '고정하중 + 저감한 활하중 + 지하층', v: n0(d.W / 1000) + ' MN', ref: 'KDS 41 12 00' },
+          { k: '말뚝 수', f: '무게 ÷ 말뚝 1본의 허용 지지력 ' + n0(D.UNIT.pileCap) + ' kN', v: n0(d.piles) + '본' + (per ? ' (내부 기둥 축력 ' + n0(PsLow) + ' kN → ' + per + '본)' : ''), ref: '가정(말뚝 지지력은 지반 조사로 정함)' }] });
+      } else if (c1) {
+        const col = lowSide + (c1.mat === 'steel' && f.nBelow <= 0 ? 0.3 : 0);
+        if (d.foundType === 'spread') {
+          const Bf = up(Math.sqrt(PsLow * 1.1 / qa), 0.1), qu = PuLow / (Bf * Bf), p = punchD(PuLow, qu, col, fck, 0.25, true), t = Math.max(0.4, up(p.d + 0.1, 0.05));
+          add({ g: '기초', name: '독립기초(내부 기둥)', need: r1(Bf) + ' × ' + r1(Bf) + ' m · 두께 ' + mmT(t), title: '내부 기둥 아래 독립기초', steps: [
+            { k: '기초 크기', f: 'A = 1.1 × P / 허용 지내력 (P는 사용하중, 10%는 기초 자중)', v: n0(PsLow) + ' kN × 1.1 ÷ ' + n0(qa) + ' kN/㎡ → ' + r1(Bf) + ' × ' + r1(Bf) + ' m', ref: BK(4) + (soil.prov ? ' · 지내력은 가정' : ' · 구조기준 규칙 별표 8') },
+            { k: '뚫림 전단', f: 'Vc = vc·b0·d, vc = ks·kbo·fte·cotψ·(cu/d), Vu = Pu − qu × 위험단면 안 면적 ≤ φVc (φ 0.75)', v: 'd = ' + mmT(p.d) + ' (Vu ' + n0(p.Vu) + ' ≤ ' + n0(p.cap) + ' kN, vc ' + r2(p.vc) + ' MPa)', ref: 'KDS 14 20 22 4.11 · 위험단면은 기둥면에서 0.75d, 철근비 0.5% 가정' },
+            { k: '두께', f: 'd + 피복·철근 100 mm, 최소 400 mm', v: mmT(t), ref: '강도설계' }] });
+        } else {
+          const qu = PuLow / Math.max(trib, 1), p = punchD(PuLow, qu, col, fck, 0.4, true), t = Math.max(0.6, up(p.d + 0.1, 0.05));
+          add({ g: '기초', name: '매트 기초', need: '두께 ' + mmT(t), title: '내부 기둥 둘레의 뚫림 전단으로 본 매트 두께', steps: [
+            { k: '기둥 축력', f: '가장 아래층 내부 기둥', v: 'Pu = ' + n0(PuLow) + ' kN', ref: 'KDS 41 12 00' },
+            { k: '뚫림 전단', f: 'Vc = vc·b0·d, vc = ks·kbo·fte·cotψ·(cu/d), Vu = Pu − qu × 위험단면 안 면적 ≤ φVc (φ 0.75)' + ', qu = Pu ÷ 부담 면적', v: 'd = ' + mmT(p.d) + ' (Vu ' + n0(p.Vu) + ' ≤ ' + n0(p.cap) + ' kN, vc ' + r2(p.vc) + ' MPa)', ref: 'KDS 14 20 22 4.11 · 위험단면은 기둥면에서 0.75d, 철근비 0.5% 가정' },
+            { k: '두께', f: 'd + 피복·철근 100 mm, 최소 600 mm', v: mmT(t) + ' (공사비 계산에 쓴 경험칙 값은 ' + mmT(d.matT) + ')', ref: '강도설계' }] });
+        }
+      } else if (wallLow && d.foundType === 'spread') {
+        const w = up(Math.max(0.6, wallLow.ws * 1.1 / qa), 0.1);
+        add({ g: '기초', name: '줄기초(내력벽 아래)', need: '폭 ' + r1(w) + ' m', title: '1층 내력벽 아래 줄기초', steps: [
+          { k: '벽이 전하는 하중', f: '층수 × 벽 간격 × (D + L), 사용하중', v: n0(wallLow.ws) + ' kN/m', ref: 'KDS 41 12 00' },
+          { k: '기초 폭', f: '1.1 × w ÷ 허용 지내력 ' + n0(qa) + ' kN/㎡, 최소 0.6 m', v: r1(w) + ' m', ref: BK(4) }] });
+      } else add({ g: '기초', name: '매트 기초', need: '두께 약 ' + mmT(d.matT), tag: '가정', title: '층수로 어림한 매트 두께', steps: [{ k: '두께', f: '0.6 + 0.035 × 층수(지상 + 지하), 0.6~3.2 m', v: mmT(d.matT), ref: '가정(경험칙)' }] });
+    }
+
+    // 7) 캔틸레버·전이보는 각자의 카드에서 판정한다
+    if (m.cant) add({ g: '캔틸레버', name: '내민 길이 ' + r1(m.cant.L || f.cant) + ' m', need: m.cant.slab ? '슬래브 두께 ' + mmT(m.cant.h) : (m.cant.mat === 'rc' ? '보 ' + m.cant.sec.name + ' mm' : m.cant.sec.name), steps: m.cant.steps, title: '캔틸레버', dup: true });
+    if (m.transfer) add({ g: '전이보', name: '스팬 ' + r1(m.transfer.L) + ' m', n: f.transfers + '곳', need: m.transfer.mat === 'rc' ? '보 ' + m.transfer.sec.name + ' mm' : m.transfer.sec.name, steps: m.transfer.steps, title: '끊긴 기둥을 받는 전이보', dup: true });
+
+    const judged = rows.filter((r) => r.model && !r.dup && r.st !== 'info');
+    return { rows, judged: judged.length, bad: judged.filter((r) => r.st === 'bad').length, warn: judged.filter((r) => r.st === 'warn').length, fromModel: !!fromModel };
+  }
+
+  const api = { schedule, calc, beam, column, loads, liveRed, seismic, slab, truss, rect, hsec, box, deflW, deflP, BEAM, EcOf, RnOf, fckOf, kindOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BimMech = api;
 })(typeof self !== 'undefined' ? self : this);

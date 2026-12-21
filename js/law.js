@@ -15,6 +15,7 @@
   function importance(useId, f) {
     const gfa = f.gfaA + f.gfaB, n = f.nAbove;
     if (useId === 'hospital') return { g: '특', IE: 1.5, drift: 0.010, why: '종합병원' };
+    if ((useId === 'power' || useId === 'chem') && gfa >= 1000) return { g: '특', IE: 1.5, drift: 0.010, why: useId === 'power' ? '연면적 1,000㎡ 이상인 발전소' : '연면적 1,000㎡ 이상인 위험물 저장 및 처리 시설로 봄(가정)' };
     if (useId === 'datacenter') return { g: '1', IE: 1.2, drift: 0.015, why: '데이터센터(국가·지자체 것은 중요도 특)' };
     if (['hall', 'museum', 'gym', 'retail'].indexOf(useId) >= 0 && gfa >= 5000) return { g: '1', IE: 1.2, drift: 0.015, why: '연면적 5,000㎡ 이상인 공연장·전시장·운동시설·판매시설' };
     if ((useId === 'apt' || useId === 'hotel') && n >= 5) return { g: '1', IE: 1.2, drift: 0.015, why: '5층 이상인 아파트·숙박시설' };
@@ -52,8 +53,13 @@
     // ───── 용도지역·규모 ─────
     if (!Z) {
       add({ id: 'permit', grp: 'zone', title: '용도지역에서 지을 수 있는 용도인가', status: 'info', value: '용도지역을 고르세요', why: '대지의 용도지역에 따라 지을 수 있는 건축물의 용도와 건폐율·용적률이 정해집니다. 용도지역은 토지이음(eum.go.kr)의 토지이용계획에서 지번으로 확인할 수 있습니다.', law: [LU + ' 제76조', LE + ' 제71조'] });
+    } else if (U.unver) {
+      add({ id: 'permit', grp: 'zone', title: '용도지역에서 지을 수 있는 용도인가', status: 'warn', value: '확인 필요', why: '이 용도는 건축법 시행령 별표 1의 ' + U.unver + '에 해당하는 것으로 보았습니다(가정). 이 용도가 ' + Z.name + '에서 허용되는지는 아직 표에 넣지 못해 판정하지 않았습니다.', fix: '토지이음(eum.go.kr)의 행위제한 정보나 해당 지자체 도시계획 조례에서 이 용도의 허용 여부를 확인하세요.', law: [LE + ' 제71조'] });
     } else {
-      const st = Z.permit[LD.CATS.indexOf(U.c)], note = LD.NOTE[Z.id + '.' + U.c] || {};
+      // 여러 용도가 섞인 건물은 용도마다 따져 가장 불리한 것을 판정으로 삼는다
+      let cKey = U.c, st = Z.permit[LD.CATS.indexOf(U.c)];
+      for (const k of (U.also || [])) { const s2 = Z.permit[LD.CATS.indexOf(k)]; if ('opcx'.indexOf(s2) > 'opcx'.indexOf(st)) { st = s2; cKey = k; } }
+      const note = LD.NOTE[Z.id + '.' + cKey] || {};
       let status = { o: 'ok', p: 'ok', c: 'warn', x: 'bad' }[st];
       if (note.lim && st !== 'x') status = 'warn';
       if (note.warn) status = 'warn';

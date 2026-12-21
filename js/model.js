@@ -666,6 +666,16 @@
     f.cantFloor = cantAt ? cantAt.floor : null;
     f.based = based;
     f.transferRatio = based > 0 ? clamp(f.transfers / based, 0, 1) : (f.transfers > 0 ? 0.1 : 0);
+    // 부재 묶음: 스팬(0.5 m 단위), 길이별 보, 층별 기둥, 벽 두께 — 구조 탭의 부재별 계산표에 쓴다
+    const sgm = new Map();
+    for (const x of (cs ? colSp : ws ? wallSp : [])) { const k = Math.round(x.d * 2), g = sgm.get(k) || { L: 0, n: 0 }; g.L = Math.max(g.L, x.d); g.n += 0.5; sgm.set(k, g); }
+    f.spanGroups = Array.from(sgm.values()).map((g) => ({ L: Math.round(g.L * 10) / 10, n: Math.max(1, Math.round(g.n)) })).sort((a, b) => b.L - a.L);
+    const bgm = new Map();
+    for (const o of beams) { if (!(o.len > 1.2)) continue; const k = Math.round(o.len * 2), g = bgm.get(k) || { L: 0, n: 0, hs: [] }; g.L = Math.max(g.L, o.len); g.n++; g.hs.push(o.h); bgm.set(k, g); }
+    f.beamGroups = Array.from(bgm.values()).map((g) => ({ L: Math.round(g.L * 10) / 10, n: g.n, h: median(g.hs) })).sort((a, b) => b.L - a.L);
+    f.colTiers = floors.map((fl, i) => { const cl = cols.filter((o) => o.fi === i); return { i, name: fl.name, below: !!fl.below, n: cl.length, size: cl.length ? median(cl.map((o) => o.thk)) : null }; });
+    const bw = walls.filter((o) => o.thk >= 0.1 && o.thk < 1.5);
+    f.wallThk = bw.length >= 3 ? median(bw.map((o) => o.thk)) : null;
     f.colCount = cols.length;
     f.colSize = cols.length >= 3 ? median(cols.map((o) => o.thk)) : null;
     f.beamCount = beams.length;

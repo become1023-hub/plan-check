@@ -30,13 +30,17 @@
     { id: 'house', grp: 'etc', name: '다세대·소규모 주거', fh: 2.9, ceil: 2.3, mep: 0.12, ff: 0.12, span: 5.0, sys: 'rcframe', env: 'brick', fin: 60, mech: 26, elec: 18, special: 0, finF: 0.9, comm: 20, elevPer: 2500, bench: [220, 330] },
     { id: 'gym', grp: 'etc', name: '체육관·수영장', fh: 9.0, ceil: 7.0, mep: 0.6, ff: 0.1, span: 35.0, sys: 'truss', env: 'metal', fin: 45, mech: 45, elec: 30, special: 15, finF: 1.0, comm: 45, elevPer: 8000, bench: [320, 520] },
     { id: 'religion', grp: 'etc', name: '종교·문화집회', fh: 5.0, ceil: 3.5, mep: 0.5, ff: 0.08, span: 18.0, sys: 'steel', env: 'brick', fin: 60, mech: 40, elec: 30, special: 10, finF: 1.1, comm: 30, elevPer: 5000, bench: [300, 520] },
-    { id: 'factory', grp: 'etc', name: '일반 공장', fh: 8.0, ceil: 6.0, mep: 0.8, ff: 0.05, span: 15.0, sys: 'steel', env: 'sandwich', fin: 22, mech: 35, elec: 35, special: 10, finF: 0.75, comm: 45, elevPer: 12000, bench: [180, 320] }
+    { id: 'factory', grp: 'etc', name: '일반 공장', fh: 8.0, ceil: 6.0, mep: 0.8, ff: 0.05, span: 15.0, sys: 'steel', env: 'sandwich', fin: 22, mech: 35, elec: 35, special: 10, finF: 0.75, comm: 45, elevPer: 12000, bench: [180, 320] },
+    // 아래 6개 용도는 공개된 기준 자료가 거의 없어 층고·스팬·단가·하중을 가정값으로 정했다(asm). 대표 구조는 레퍼런스 사이트의 용도별 대표 구조를 따랐다.
+    { id: 'mixed', grp: 'live', name: '복합개발 (MXD)', asm: '주거 55% · 업무 25% · 판매 20%가 섞인 복합 건물로 보고 층고·단가·하중을 정했습니다.', fh: 3.6, ceil: 2.5, mep: 0.4, ff: 0.1, span: 8.4, sys: 'hybrid', env: 'cw_unit', fin: 62, mech: 48, elec: 36, special: 6, finF: 1.1, comm: 45, elevPer: 2800, bench: [280, 420] },
+    { id: 'battery', grp: 'tech', name: '이차전지 공장', asm: '전극·조립·화성 공정이 이어지는 생산동으로 보고 층고·단가·하중을 정했습니다. 드라이룸 설비는 설비 단가에 넣었습니다.', fh: 8.0, ceil: 5.0, mep: 1.8, ff: 0.1, span: 12.0, sys: 'pc', env: 'sandwich', fin: 28, mech: 85, elec: 50, special: 20, finF: 1.2, comm: 90, elevPer: 12000, bench: [250, 420] },
+    { id: 'bio', grp: 'tech', name: '바이오의약 공장', asm: 'GMP 청정 구역이 있는 생산동으로 보고 층고·단가·하중을 정했습니다. 밸리데이션 기간은 시운전 일수에 넣었습니다.', fh: 6.5, ceil: 3.0, mep: 2.0, ff: 0.1, span: 9.0, sys: 'rcframe', env: 'metal', fin: 60, mech: 260, elec: 110, special: 110, finF: 1.5, comm: 150, elevPer: 6000, bench: [600, 950] },
+    { id: 'chem', grp: 'plant', name: '석유화학 플랜트', asm: '공정 구조물과 제어동 같은 건물 부분만 다룹니다. 증류탑·탱크·배관은 건축물이 아니어서 구조 검토에서 빠지고, 단가에만 공정 설비 몫을 가정해 넣었습니다.', fh: 7.0, ceil: 5.0, mep: 1.0, ff: 0.05, span: 9.0, sys: 'steel', env: 'metal', fin: 15, mech: 420, elec: 160, special: 350, finF: 1.3, comm: 180, elevPer: 15000, bench: [900, 1400] },
+    { id: 'power', grp: 'plant', name: '발전 (LNG·수소)', asm: '터빈동 같은 건물 부분만 다룹니다. 터빈·보일러의 기초와 연돌은 별도 구조물이어서 구조 검토에서 빠지고, 단가에만 발전 설비 몫을 가정해 넣었습니다.', fh: 12.0, ceil: 10.0, mep: 1.0, ff: 0.05, span: 27.0, sys: 'truss', env: 'metal', fin: 15, mech: 380, elec: 260, special: 260, finF: 1.2, comm: 180, elevPer: 15000, bench: [800, 1300] },
+    { id: 'water', grp: 'plant', name: '수처리 시설', asm: '기계·전기실과 관리동 같은 건물 부분만 다룹니다. 수조는 수심 1 m마다 약 10 kN/㎡의 수압을 받는 별도 구조물이어서 구조 검토에서 빠집니다.', fh: 6.0, ceil: 4.5, mep: 0.8, ff: 0.05, span: 8.0, sys: 'rcframe', env: 'metal', fin: 20, mech: 200, elec: 90, special: 110, finF: 1.0, comm: 120, elevPer: 15000, bench: [400, 650] }
   ];
   // 목록에는 확정했지만 층고·단가 기준을 아직 정하지 않아 고를 수 없는 용도
-  const USES_PENDING = [
-    { id: 'mixed', grp: 'live', name: '복합개발 (MXD)' }, { id: 'battery', grp: 'tech', name: '이차전지 공장' }, { id: 'bio', grp: 'tech', name: '바이오의약 공장' },
-    { id: 'chem', grp: 'plant', name: '석유화학 플랜트' }, { id: 'power', grp: 'plant', name: '발전 (LNG·수소)' }, { id: 'water', grp: 'plant', name: '수처리 시설' }
-  ];
+  const USES_PENDING = [];
 
   /* 구조 형식 10종. 레퍼런스 사이트의 지상 골조 시스템 8종(건물용)에 무량판과 목구조를 더했다.
      ecoLo~ecoHi 경제 스팬, maxSpan 만들 수 있는 한계, ecoFloors/maxFloors 층수, beam·slab 스팬 대비 춤 비율(incl: 보 춤에 슬래브 포함),
@@ -56,7 +60,7 @@
       id: 'rcframe', name: '철근콘크리트 라멘조', short: 'RC 라멘', mat: 'rc', wet: true, incl: true,
       ecoLo: 6, ecoHi: 9, maxSpan: 12, ecoFloors: 20, maxFloors: 30, beam: 12, slab: 40, slabMin: 0.15, w: 13, cost: 66, cycle: 16, cantOk: 2.5, cantMax: 5,
       kds: { h: 30, what: '철근콘크리트 보통모멘트골조', fix: '중간·특수모멘트골조 상세를 쓰거나 코어 전단벽을 함께 사용' },
-      fit: ['school', 'library', 'museum', 'hospital', 'lab', 'office', 'retail', 'house', 'hotel', 'religion', 'factory', 'apt'],
+      fit: ['school', 'library', 'museum', 'hospital', 'lab', 'office', 'retail', 'house', 'hotel', 'religion', 'factory', 'apt', 'bio', 'water'],
       trade: '보 때문에 층고가 커지고, 습식 공사라 층당 공기가 깁니다.',
       memo: '기둥과 보로 받치는 가장 일반적인 형식', basis: { span: '문헌', depth: '문헌', floors: '문헌·기준' }
     },
@@ -71,21 +75,21 @@
     {
       id: 'hybrid', name: 'RC 코어 + 철골', short: 'RC 코어+철골', mat: 'steel', wet: false, incl: true, prov: true,
       ecoLo: 9, ecoHi: 15, maxSpan: 20, ecoFloors: 60, maxFloors: 100, beam: 21, slab: 0, slabMin: 0.15, w: 9.5, cost: 92, cycle: 8, cantOk: 3.5, cantMax: 8,
-      fit: ['office', 'hotel', 'apt', 'hospital'], lowRise: 15,
+      fit: ['office', 'hotel', 'apt', 'hospital', 'mixed'], lowRise: 15,
       trade: '코어와 철골의 시공 순서·접합 관리가 필요하고 강재 가격 변동에 민감합니다.',
       memo: '콘크리트 코어가 횡력을, 외곽 철골이 바닥을 받는 고층 업무시설의 대표 형식', basis: { span: '문헌', depth: '문헌', floors: '문헌' }
     },
     {
       id: 'src', name: '철골철근콘크리트(SRC)조', short: 'SRC조', mat: 'src', wet: true, incl: true,
       ecoLo: 8, ecoHi: 14, maxSpan: 18, ecoFloors: 60, maxFloors: 90, beam: 16, slab: 0, slabMin: 0.15, w: 11.5, cost: 96, cycle: 15, cantOk: 3.5, cantMax: 8,
-      fit: ['office', 'hotel', 'hospital', 'fab', 'datacenter', 'retail', 'museum'],
+      fit: ['office', 'hotel', 'hospital', 'fab', 'datacenter', 'retail', 'museum', 'mixed'],
       trade: '철골과 철근이 만나는 접합부 시공이 복잡하고 공기가 깁니다.',
       memo: '철골 둘레에 철근콘크리트를 입힌 형식. 큰 하중과 긴 스팬에 씀', basis: { span: '가정', depth: '가정', floors: '가정' }
     },
     {
       id: 'steel', name: '철골조 + 데크', short: '철골', mat: 'steel', wet: false, incl: true,
       ecoLo: 8, ecoHi: 15, maxSpan: 20, ecoFloors: 30, maxFloors: 60, beam: 21, slab: 0, slabMin: 0.15, w: 9, cost: 86, cycle: 9, cantOk: 3.5, cantMax: 8,
-      fit: ['office', 'retail', 'factory', 'logistics', 'religion', 'gym', 'lab', 'school', 'museum', 'library'],
+      fit: ['office', 'retail', 'factory', 'logistics', 'religion', 'gym', 'lab', 'school', 'museum', 'library', 'chem', 'power', 'battery'],
       avoid: { apt: '철골 바닥은 가볍고 잘 울려 주거에서는 층간 소음과 진동을 잡기 어렵습니다.', house: '철골 바닥은 가볍고 잘 울려 주거에서는 층간 소음과 진동을 잡기 어렵습니다.', hotel: '객실 사이 소음·진동 차단이 불리합니다.', hospital: '진동에 민감한 의료 장비와 병실에 불리합니다.' },
       trade: '내화 피복과 바닥 진동 검토가 필요하고 강재 가격 변동에 민감합니다.',
       memo: '공장 제작한 기둥·보를 조립하고 데크 위에 슬래브를 침', basis: { span: '문헌', depth: '문헌', floors: '문헌·가정' }
@@ -93,7 +97,7 @@
     {
       id: 'pc', name: '프리캐스트 콘크리트(PC)', short: 'PC', mat: 'rc', wet: false, incl: true, prov: true,
       ecoLo: 8, ecoHi: 12, maxSpan: 18, ecoFloors: 10, maxFloors: 30, beam: 15, slab: 0, slabMin: 0.25, w: 12, cost: 68, cycle: 6, cantOk: 2.0, cantMax: 4,
-      fit: ['logistics', 'fab', 'datacenter', 'retail', 'lab', 'factory'],
+      fit: ['logistics', 'fab', 'datacenter', 'retail', 'lab', 'factory', 'battery'],
       avoid: { apt: '국내 PC 공동주택은 접합부 누수와 층간 소음 검증이 진행 중이고 생산 공장 수급도 제약입니다.', house: '소규모 현장은 부재 종류에 비해 물량이 적어 공장 제작의 이점이 작습니다.', hospital: '의료 설비용 개구부와 용도 변경이 잦아 미리 만든 부재가 불리합니다.' },
       trade: '부재 운반·양중 계획과 접합부 품질 관리가 필요하고, 형태가 반복되지 않으면 비싸집니다.',
       memo: '공장에서 만든 기둥·보·슬래브를 현장에서 조립. 반복되는 큰 평면에 유리', basis: { span: '문헌·사례', depth: '문헌', floors: '가정' }
@@ -108,7 +112,7 @@
     {
       id: 'truss', name: '대공간 철골 트러스', short: '트러스', mat: 'steel', wet: false, mepIn: true,
       ecoLo: 20, ecoHi: 60, maxSpan: 130, ecoFloors: 3, maxFloors: 6, beam: 13, slab: 0, slabMin: 0.15, w: 6.5, cost: 122, cycle: 14, cantOk: 6, cantMax: 15,
-      only: ['hall', 'gym', 'museum', 'retail', 'fab', 'logistics', 'datacenter', 'factory', 'religion'], onlyWhy: '대공간 트러스는 기둥 없는 큰 공간이 필요한 용도의 형식입니다. 일반 실 위주 건물에는 과합니다.',
+      only: ['hall', 'gym', 'museum', 'retail', 'fab', 'logistics', 'datacenter', 'factory', 'religion', 'power', 'battery', 'chem'], onlyWhy: '대공간 트러스는 기둥 없는 큰 공간이 필요한 용도의 형식입니다. 일반 실 위주 건물에는 과합니다.',
       trade: '트러스 춤만큼 건물이 높아지고, 지상 조립·인양 같은 특수 공법이 필요합니다.',
       memo: '삼각형으로 짠 깊은 부재로 20 m가 넘는 무주 공간을 덮음', basis: { span: '문헌·사례', depth: '문헌', floors: '가정' }
     },
@@ -240,13 +244,19 @@
     hospital: { L: 3.0, part: 1, row: '병원 — 수술실·공용실·실험실', note: '병실은 2.0' },
     lab: { L: 3.0, part: 1, row: '학교 — 일반 실험실', note: '중량물 실험실은 5.0', prov: '연구시설 항목이 없어 실험실 값을 준용' },
     fab: { L: 12.0, row: '공장 — 중공업 공장' },
-    datacenter: { L: 12.0, row: '창고 — 중량품 저장창고', prov: '표에 전산실 항목이 없어 중량품 창고 값을 준용' },
+    datacenter: { L: 12.0, row: '서버실 — 데이터센터 설계 표준의 권장값', prov: '국내 기준 표에 서버실 항목이 없어 데이터센터 설계 표준(ANSI/BICSI 002)의 권장값 12 kN/㎡(최소 7.2)를 사용' },
     logistics: { L: 12.0, row: '창고 — 중량품 저장창고', note: '경량품은 6.0' },
     school: { L: 3.0, row: '학교 — 교실' },
     library: { L: 3.0, row: '도서관 — 열람실', note: '서고는 7.5' },
     gym: { L: 5.0, pub: 1, row: '체육시설 — 체육관 바닥' },
     religion: { L: 5.0, pub: 1, row: '집회 및 유흥장 — 집회장(이동 좌석)', note: '고정 좌석 4.0' },
-    factory: { L: 6.0, row: '공장 — 경공업 공장' }
+    factory: { L: 6.0, row: '공장 — 경공업 공장' },
+    mixed: { L: 3.0, part: 1, row: '주거 2.0 · 업무 2.5 · 판매 4.0의 면적 가중 평균', note: '판매 층은 4.0~5.0', prov: '주거 55% · 업무 25% · 판매 20%로 보고 가중 평균한 값을 사용' },
+    battery: { L: 12.0, row: '공장 — 중공업 공장', prov: '전극·조립 장비의 무게를 중공업 공장 값으로 가정' },
+    bio: { L: 6.0, row: '공장 — 경공업 공장', note: '배양기·탱크 구역은 12.0', prov: '제약 공장 항목이 없어 경공업 공장 값을 사용' },
+    chem: { L: 12.0, row: '공장 — 중공업 공장', prov: '공정 구조물의 바닥을 중공업 공장 값으로 가정' },
+    power: { L: 12.0, row: '공장 — 중공업 공장', prov: '터빈동 바닥을 중공업 공장 값으로 가정(터빈 기초는 별도)' },
+    water: { L: 12.0, row: '공장 — 중공업 공장', prov: '기계·전기실 바닥을 중공업 공장 값으로 가정(수조는 별도)' }
   };
   // 고정하중 가정값(kN/㎡): 바닥·천장 마감과 설비, 기둥·벽 자중을 바닥면적으로 나눈 값, 바닥판 자중 보정
   const DEAD = {

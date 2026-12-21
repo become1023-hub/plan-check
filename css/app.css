@@ -272,3 +272,28 @@ a{color:var(--accent)}
 .map-layers{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-start;gap:6px 18px;margin-top:10px}
 .map-tools button:disabled{opacity:.4;cursor:default}
 .leaflet-container{font:12px var(--body)}
+
+/* 부재별 단면 계산표 */
+.mem-list{border:1px solid var(--line);border-radius:8px;background:var(--surface);overflow:hidden}
+.mem-h,.mem summary{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.35fr) minmax(0,1.1fr) 92px;gap:4px 12px;align-items:center;padding:8px 12px}
+.mem-h{font:500 11.5px/1.3 var(--body);color:var(--ink-2);border-bottom:1px solid var(--line);background:var(--sunk)}
+.mem-g{font:600 11.5px/1 var(--body);letter-spacing:.02em;color:var(--ink-2);padding:9px 12px 5px;border-top:1px solid var(--line)}
+.mem-h+.mem-g{border-top:0}
+.mem{border-top:1px solid var(--line)}
+.mem-g+.mem{border-top:0}
+.mem summary{cursor:pointer;font-size:13.5px;list-style:none}
+.mem summary::-webkit-details-marker{display:none}
+.mem summary:hover{background:var(--sunk)}
+.mem[open] summary{background:var(--sunk)}
+.mem-n{font-weight:500}
+.mem-n i{font:400 12px var(--body);color:var(--ink-2);margin-left:6px;font-style:normal}
+.mem-need{font-variant-numeric:tabular-nums}
+.mem-m{color:var(--ink-2);font-size:12.5px;font-variant-numeric:tabular-nums}
+.mem-s{text-align:right}
+.mem-dup{font-size:11.5px;color:var(--ink-2)}
+.mem.is-bad .mem-n{color:var(--bad)} .mem.is-warn .mem-n{color:var(--warn)}
+.mem>.calc-t,.mem>.steps{margin:6px 12px 10px}
+.cap.asm{margin-top:8px}
+@media (max-width:640px){.mem-h{display:none}.mem summary{grid-template-columns:minmax(0,1fr) auto}.mem-need{grid-column:1}.mem-m{grid-column:1}.mem-s{grid-row:1;grid-column:2}}
+
+.asm-note{margin:0 0 12px;padding:9px 12px;border:1px dashed var(--warn-mark);border-radius:8px;background:var(--warn-bg);color:var(--ink);font-size:13px;line-height:1.55;max-width:74ch}

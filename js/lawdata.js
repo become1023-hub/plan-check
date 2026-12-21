@@ -26,7 +26,14 @@
     library: { c: 'library', n: '교육연구시설(도서관)', park: 300, ev: 3, fire: 'gen', st: 'd', semi: 1 },
     gym: { c: 'sport', n: '운동시설', park: 150, ev: 3, fire: 'gen', st: 'd', semi: 1 },
     religion: { c: 'religion', n: '종교시설', park: 150, ev: 3, fire: 'gen', st: 'a', open: 1, multi: 1, semi: 1, hall: 1 },
-    factory: { c: 'factory', n: '공장', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1 }
+    factory: { c: 'factory', n: '공장', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1 },
+    // 아래 6개는 가정으로 연 용도. unver: 용도지역별 허용 여부 표에 아직 자리가 없는 법령상 용도(판정하지 않고 확인 필요로 둔다)
+    mixed: { c: 'office', n: '복합 용도(공동주택 + 업무시설 + 판매시설)', park: 150, ev: 1, fire: 'res', st: 'b', open: 1, multi: 1, semi: 1, also: ['apt', 'retail'], asm: 1 },
+    battery: { c: 'factory', n: '공장(이차전지)', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1 },
+    bio: { c: 'factory', n: '공장(바이오의약)', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1 },
+    chem: { c: 'factory', n: '공장(석유화학) · 위험물 저장 및 처리 시설', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1, unver: '공장과 위험물 저장 및 처리 시설' },
+    power: { c: 'factory', n: '발전시설', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1, unver: '발전시설' },
+    water: { c: 'factory', n: '자원순환 관련 시설(하수 등 처리시설) 또는 정수장', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1, unver: '자원순환 관련 시설(하수 등 처리시설) 또는 제1종 근린생활시설(정수장)' }
   };
 
   // 용도지역 21종. bcr: 건폐율 상한(영 제84조①), far: 용적률 범위(영 제85조①), seoul: [건폐율, 용적률](서울특별시 도시계획 조례 제44·48조),

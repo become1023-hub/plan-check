@@ -34,7 +34,7 @@
   function buildForms() {
     // 용도: 묶음별로 보여 주고, 기준이 아직 없는 용도는 고를 수 없게 둔다
     $('f-use').innerHTML = D.USE_GROUPS.map((g) => {
-      const on = D.USES.filter((u) => u.grp === g.id).map((u) => '<option value="' + u.id + '"' + (u.id === S.use ? ' selected' : '') + '>' + esc(u.name) + '</option>');
+      const on = D.USES.filter((u) => u.grp === g.id).map((u) => '<option value="' + u.id + '"' + (u.id === S.use ? ' selected' : '') + '>' + esc(u.name) + (u.asm ? ' · 가정값' : '') + '</option>');
       const off = D.USES_PENDING.filter((u) => u.grp === g.id).map((u) => '<option disabled>' + esc(u.name) + ' · 기준 확정 후 열림</option>');
       return '<optgroup label="' + esc(g.name) + '">' + on.concat(off).join('') + '</optgroup>';
     }).join('');
@@ -115,7 +115,8 @@
   function renderHeader() {
     const use = D.USES.find((u) => u.id === S.use), sys = D.SYSTEMS.find((u) => u.id === S.system);
     $('tbProject').textContent = model.sample ? model.name : (model.project || model.name.replace(/\.[a-z0-9]+$/i, ''));
-    $('tbUse').textContent = use.name;
+    $('tbUse').textContent = use.name + (use.asm ? ' (가정값)' : '');
+    const an = $('useAsm'); if (an) { an.hidden = !use.asm; an.textContent = use.asm ? '가정 — 이 용도는 공개된 기준 자료가 거의 없어 층고·스팬·단가·하중·공기를 근거 자료 없이 정했습니다. ' + use.asm + ' 결과는 방향을 보는 용도로만 쓰세요.' : ''; }
     $('tbSys').textContent = sys.short;
     $('tbSize').textContent = (facts.nBelow ? 'B' + facts.nBelow + ' / ' : '') + facts.nAbove + 'F · ' + f1(facts.H) + ' m';
     $('tbGfa').textContent = int(facts.gfaA + facts.gfaB) + ' ㎡';
@@ -226,7 +227,25 @@
       '<p class="cap">굵은 막대는 경제적인 스팬 범위, 가는 선은 만들 수 있는 한계입니다. 세로선이 지금 고른 ' + esc(sys.short) + ' 막대 안에 있으면 무리가 없습니다.</p></div>' +
       '<div class="card"><h4>기준층 층고 구성</h4>' + C.section(h.section, facts.fhTyp) +
       '<p class="cap">층고에서 구조·설비·마감 두께를 빼고 남는 높이가 천장고입니다. 스팬이 길어지면 보가 깊어져 천장고가 줄어듭니다.</p></div>' +
-      loadCard(d) + checkCards(st) + lawStruct() + criteriaFold();
+      loadCard(d) + memberCard(d) + checkCards(st) + lawStruct() + criteriaFold();
+  }
+  // 부재별 단면 계산표: 스팬 묶음마다 보·슬래브, 층 구간마다 기둥·벽, 전단벽·지하 외벽·기초
+  function memberCard(d) {
+    const sc = d.sched;
+    if (!sc || !sc.rows.length) return '';
+    let last = '';
+    const rows = sc.rows.map((r) => {
+      const head = r.g !== last ? '<div class="mem-g">' + esc(r.g) + '</div>' : ''; last = r.g;
+      const pill = r.model && r.st !== 'info' ? '<span class="pill is-' + r.st + '">' + STATUS[r.st] + '</span>' : (r.dup ? '<span class="mem-dup">아래 카드에서 판정</span>' : '');
+      return head + '<details class="mem' + (r.st === 'warn' || r.st === 'bad' ? ' is-' + r.st : '') + '"><summary><span class="mem-n">' + esc(r.name) + (r.n ? '<i>' + esc(r.n) + '</i>' : '') + '</span>' +
+        '<span class="mem-need">' + esc(r.need) + (r.tag === '가정' ? ' <span class="tag">가정</span>' : '') + '</span><span class="mem-m">' + (r.model ? '모델 ' + esc(r.model) : '') + '</span><span class="mem-s">' + pill + '</span></summary>' +
+        (r.title ? '<p class="calc-t">' + esc(r.title) + '</p>' : '') + (r.steps && r.steps.length ? stepsHtml(r.steps) : '') + '</details>';
+    }).join('');
+    return '<div class="card"><h4>부재별 단면 계산표</h4>' +
+      '<p class="cap">' + (sc.fromModel ? '모델에서 찾은 기둥 간격을 0.5 m 단위로 묶어 묶음마다 계산했습니다(3 m 미만의 짧은 간격은 뺐습니다).' : '모델에서 기둥 간격을 읽지 못해 대표 스팬과 최대 스팬으로 계산했습니다.') +
+      ' 기둥과 내력벽은 층마다 계산해 같은 단면이 이어지는 층끼리 묶었습니다. 줄을 누르면 계산 과정이 열립니다.</p>' +
+      '<div class="mem-list"><div class="mem-h"><span>부재</span><span>필요한 단면</span><span>모델에 그린 단면</span><span>판정</span></div>' + rows + '</div>' +
+      '<p class="cap"><span class="tag">가정</span> 이 붙은 줄은 근거 자료 없이 정한 값(토압계수, 지하층 하중, 말뚝 지지력, 외곽 기둥의 부담 면적 등)이 결과를 좌우하는 계산입니다. 계획 단계의 어림값이며 구조 설계를 대신하지 않습니다.</p></div>';
   }
   // 구조 탭에 함께 보여 주는 구조 관련 법규
   function lawStruct() {
@@ -346,8 +365,9 @@
       diag = '<h5 class="sub-h">대표 ' + what + '의 하중·전단력·휨모멘트</h5><div class="scrollx">' + C.beam({ kind: b.kind, L: b.L, wu: b.wu, P: b.P, name: '대표 ' + what }) + '</div>';
       cap = (m.beam || m.truss ? '스팬 ' + k1(b.L) + ' m, 부담 폭 ' + k1(b.B) + ' m' + (m.Bassumed ? '(대공간이라 간격을 가정)' : '') + '인 ' + what + '입니다. ' : '') + esc(m.kindWhy.replace(/본다$/, '봅니다')) + '. 전단력이 0이 되는 곳에서 휨모멘트가 가장 큽니다.';
     }
+    const asm = '<p class="cap asm"><span class="tag">가정</span> 근거 자료 없이 정한 값입니다: 마감·천장·설비 1.5 kN/㎡, 기둥·벽 자중, 철근비(보 1.1% · 기둥 2%), 기둥 끝 조건 k = 1.0, 지하층 하중 16 kN/㎡, 지진구역 Ⅰ. 지반 종류는 고른 기초 지반에 따라 자동으로 정해지고, 바람은 하중을 계산하지 않고 세장비로만 봅니다.</p>';
     return '<div class="card"><h4>하중과 단면력</h4><div class="tblwrap"><table class="tbl tbl-load"><thead><tr><th>층당 하중</th><th class="num">kN/㎡</th><th>근거</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      (ld.lv.prov ? '<p class="cap">' + esc(ld.lv.prov) + '했습니다.</p>' : '') + diag + (cap ? '<p class="cap">' + cap + '</p>' : '') + '</div>';
+      (ld.lv.prov ? '<p class="cap"><span class="tag">가정</span> ' + esc(ld.lv.prov) + '했습니다.</p>' : '') + asm + diag + (cap ? '<p class="cap">' + cap + '</p>' : '') + '</div>';
   }
 
   // 구조 형식별 기준값과 출처

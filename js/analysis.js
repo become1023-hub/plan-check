@@ -80,6 +80,7 @@
     const qa = soil.qa;
     d.foundType = soil.soft || d.q > qa ? 'pile' : d.q > 0.6 * qa || f.nBelow > 0 ? 'mat' : 'spread';
     d.piles = d.foundType === 'pile' ? Math.ceil(d.W / D.UNIT.pileCap) : 0;
+    d.sched = K.schedule(f, use, sys, soil, sp, m, d);
     // 굴착
     d.depth = f.nBelow > 0 ? f.depth + d.matT : 1.5;
     const urban = s.site === 'urban' || s.adjacent;
@@ -226,6 +227,16 @@
         }
       }
       out.push({ id: 'column', title: '기둥·벽 단면', status, value, why, fix, basis: c ? '교재·기준(하중 계산)·가정(철근비·기둥 끝 조건)' : '가정', calc: c ? c.steps : null, calcTitle: '1층 기둥의 계산' });
+    }
+    // 4-2 부재별 단면: 대표 부재 밖의 보·기둥·벽·기초
+    {
+      const sc = d.sched, n = sc.rows.length;
+      let status = sc.bad ? 'bad' : sc.warn ? 'warn' : sc.judged ? 'ok' : 'info', why, fix = '';
+      why = '대표 부재만이 아니라 ' + (sc.fromModel ? '모델에서 찾은 스팬 묶음마다' : '대표 스팬과 최대 스팬에 대해') + ' 보·슬래브를, 층 구간마다 기둥(또는 내력벽)을, 그리고 전단벽·지하 외벽·기초를 모두 계산했습니다. 아래 "부재별 단면 계산표"에 ' + n + '종이 있습니다.';
+      if (sc.judged) why += ' 이 가운데 모델에 그려진 부재와 견줄 수 있는 것은 ' + sc.judged + '종이고, ' + (sc.bad + sc.warn ? (sc.bad ? '크게 모자란 것이 ' + sc.bad + '종' : '') + (sc.bad && sc.warn ? ', ' : '') + (sc.warn ? '다소 모자란 것이 ' + sc.warn + '종' : '') + ' 있습니다.' : '모두 필요한 단면을 만족합니다.');
+      else why += ' 모델에서 견줄 부재 치수를 찾지 못해 필요한 단면만 보여 줍니다.';
+      if (sc.bad + sc.warn) fix = '계산표에서 "보완"이나 "재검토"가 붙은 부재를 필요한 단면만큼 키우세요. 위층으로 갈수록 기둥을 줄일 수 있는 구간도 표에서 볼 수 있습니다.';
+      out.push({ id: 'members', title: '부재별 단면(대표 부재 밖)', status, value: '부재 ' + n + '종 계산' + (sc.judged ? ' · 모델과 견준 ' + sc.judged + '종 중 부족 ' + (sc.bad + sc.warn) + '종' : ''), why, fix, basis: '교재·기준(하중 계산)·가정(표에 "가정"을 붙인 행)' });
     }
     // 5 캔틸레버
     {
