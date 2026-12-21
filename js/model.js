@@ -666,6 +666,29 @@
     f.cantFloor = cantAt ? cantAt.floor : null;
     f.based = based;
     f.transferRatio = based > 0 ? clamp(f.transfers / based, 0, 1) : (f.transfers > 0 ? 0.1 : 0);
+    // 계단: 평면에서 4 m 안에 있는 계단 조각끼리 한 계단실로 묶고, 지상 1층에서 맨 위층 바닥까지 이어지면 직통계단으로 센다
+    const stairObjs = objs.filter((o) => o.c === 'stair' && o.r && o.bb);
+    f.stairAuto = null;
+    if (stairObjs.length) {
+      const cl = [];
+      for (const o of stairObjs) {
+        const cu = (o.r.u0 + o.r.u1) / 2, cv = (o.r.v0 + o.r.v1) / 2;
+        let c = cl.find((x) => Math.abs(x.u - cu) <= 4 && Math.abs(x.v - cv) <= 4);
+        if (!c) { c = { u: cu, v: cv, y0: o.bb.y0, y1: o.bb.y1 }; cl.push(c); }
+        c.y0 = Math.min(c.y0, o.bb.y0); c.y1 = Math.max(c.y1, o.bb.y1);
+      }
+      const yG = above.length ? above[0].y0 : gl, yTop = above.length ? above[above.length - 1].y0 : yMax, need = Math.max(2, (yTop - yG) * 0.8);
+      f.stairAuto = { cores: cl.length, direct: above.length <= 1 ? cl.length : cl.filter((c) => c.y1 - Math.max(c.y0, yG) >= need).length };
+    }
+    // 필로티: 지상 1층에 기둥은 있는데 벽·외장의 길이가 위층의 1/4에 못 미친다
+    f.pilotisAuto = null;
+    const encl = objs.filter((o) => (o.c === 'wall' || o.c === 'env') && o.bb && o.len >= 0.8);
+    if (above.length >= 2 && encl.length >= 4) {
+      const lenAt = (fl) => { const ym = fl.y0 + fl.h * 0.5; let s2 = 0; for (const o of encl) if (o.bb.y0 < ym && o.bb.y1 > ym) s2 += o.len; return s2; };
+      const ym0 = above[0].y0 + above[0].h * 0.5, l0 = lenAt(above[0]), ups = above.slice(1).map(lenAt).sort((a, b) => a - b), med = ups[Math.floor(ups.length / 2)];
+      const colsG = cols.filter((o) => o.bb.y0 < ym0 && o.bb.y1 > ym0).length;
+      if (med > 1) f.pilotisAuto = { open: colsG >= 4 && l0 < 0.25 * med, ratio: l0 / med, cols: colsG };
+    }
     // 부재 묶음: 스팬(0.5 m 단위), 길이별 보, 층별 기둥, 벽 두께 — 구조 탭의 부재별 계산표에 쓴다
     const sgm = new Map();
     for (const x of (cs ? colSp : ws ? wallSp : [])) { const k = Math.round(x.d * 2), g = sgm.get(k) || { L: 0, n: 0 }; g.L = Math.max(g.L, x.d); g.n += 0.5; sgm.set(k, g); }

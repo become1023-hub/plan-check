@@ -140,12 +140,13 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <h3 class="sec">건물 조건</h3>
         <p class="hint">피난과 방화 규정을 판정하는 데 쓰는 값입니다. 용도지역, 건폐율, 일조처럼 대지에 딸린 규정은 대지 분석 탭에서 봅니다.</p>
         <form class="form" id="lawForm" autocomplete="off">
-          <label>계획한 직통계단 수<span><input type="number" data-law="stairs" id="l-stairs" min="0" step="1"><span class="u">개</span></span></label>
+          <label>계획한 직통계단 수<span><input type="number" data-law="stairs" id="l-stairs" min="0" step="1" placeholder="모델에서 읽음"><span class="u">개</span></span></label>
           <div class="checks-inline">
             <label class="chk"><input type="checkbox" data-law="sprinkler" id="l-sprinkler">스프링클러 설치</label>
             <label class="chk"><input type="checkbox" data-law="pilotis" id="l-pilotis">1층이 필로티 형식</label>
           </div>
         </form>
+        <p class="hint" id="lawAuto"></p>
         <div id="lawOut"></div>
       </div>
       <div class="tab" id="tab-site" hidden>

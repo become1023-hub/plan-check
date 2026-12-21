@@ -261,6 +261,8 @@
     if (bad.length) lead = '법규에 어긋날 수 있는 항목이 <b>' + bad.length + '건</b> 있습니다: ' + bad.map((c) => esc(c.title)).join(', ') + '.' + (warn.length ? ' 확인이 필요한 항목은 ' + warn.length + '건입니다.' : '');
     else if (warn.length) lead = '어긋나는 항목은 없고, 확인이 필요한 항목이 <b>' + warn.length + '건</b> 있습니다: ' + warn.map((c) => esc(c.title)).join(', ') + '.';
     else lead = '피난·방화와 구조 절차에서 걸리는 항목이 없습니다. 안내 항목의 기준을 계획에 반영했는지 확인하세요.';
+    const sa = facts.stairAuto, pa = facts.pilotisAuto;
+    $('lawAuto').textContent = '모델에서 읽은 값: ' + (sa ? '계단실 ' + sa.cores + '곳(직통계단 ' + sa.direct + '곳)' : '계단을 찾지 못함') + ', ' + (pa ? (pa.open ? '1층이 필로티 형식(기둥 ' + pa.cols + '개, 벽·외장이 위층의 ' + Math.round(pa.ratio * 100) + '%)' : '1층은 필로티가 아님') : '필로티 여부를 가릴 벽 정보가 없음') + '. 위 칸에 값을 넣거나 체크하면 그 값이 우선합니다. 보행거리와 방화구획은 한도만 알려 드리고 모델에서 재지 않습니다.';
     $('lawLead').innerHTML = lead + ' 대지에 딸린 규정은 <a href="#site" data-go="site">대지 분석</a>에서 봅니다.';
     let h = '';
     for (const g of LW.GROUPS) {

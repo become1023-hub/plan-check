@@ -39,6 +39,8 @@
     const site = num(L.siteArea), gfa = f.gfaA, tot = f.gfaA + f.gfaB, fp = f.fpA, H = f.H, n = f.nAbove, nb = f.nBelow;
     const roadW = num(L.roadW), front = num(L.frontage), lim = limits(Z, L);
     const add = (o) => { out.push(o); return o; };
+    // 계단 수와 필로티는 넣은 값이 없으면 모델에서 찾은 값을 쓴다
+    const pil = !!L.pilotis || !!(f.pilotisAuto && f.pilotisAuto.open), pilAuto = !L.pilotis && pil;
     const floors = (f.floors || []).filter((x) => !x.below);
     // floors는 아래층부터 차례로 들어 있다. k번째 지상층 = k + 1층
     const areaFrom = (st) => (floors.length ? floors.reduce((a, x, k) => a + (k + 1 >= st ? (x.area || fp) : 0), 0) : Math.max(0, n - st + 1) * fp);
@@ -183,11 +185,13 @@
       const A = flMax, k = U.st, thr = { a: 200, b: 200, c: 300, d: 400 }[k];
       const need2a = (k === 'a' && A >= thr) || (k === 'c' && A >= thr) || ((k === 'b' || k === 'd') && n >= 3 && A >= thr), need2 = need2a;
       const resist = n >= 3 || nb > 0, limT = resist ? (U.c === 'apt' && n >= 16 ? 40 : 50) : 30;
-      const st = Math.round(num(L.stairs)), tr = num(L.travel), est = (c) => Math.sqrt(Math.pow((f.L || 0) / (2 * c), 2) + Math.pow((f.W || 0) / 2, 2));
+      const stIn = Math.round(num(L.stairs)), st = stIn || (f.stairAuto ? f.stairAuto.direct : 0), tr = num(L.travel), est = (c) => Math.sqrt(Math.pow((f.L || 0) / (2 * c), 2) + Math.pow((f.W || 0) / 2, 2));
       const rule = { a: '공연·집회·종교 용도로 쓰는 층의 바닥면적이 200㎡ 이상', b: '판매·의료·숙박 등으로 쓰는 3층 이상 층의 거실 면적이 200㎡ 이상', c: '공동주택으로 쓰는 층의 거실 면적이 300㎡ 이상(층당 4세대 이하 제외)', d: '3층 이상인 층의 거실 면적이 400㎡ 이상' }[k];
       let status = 'info', fix = '', why = '직통계단은 거실의 가장 먼 곳에서 걸어서 ' + limT + ' m 안에 닿아야 합니다' + (resist ? '(주요구조부가 내화구조일 때의 값. 아니면 30 m)' : '') + '. ' + rule + '이면 직통계단이 2개소 이상 필요합니다. 가장 넓은 층이 약 ' + n0(A) + '㎡이므로 이 계획안은 ' + (need2 ? '2개소 이상이 필요합니다.' : '1개소로도 됩니다.') + (nb > 0 ? ' 지하층도 거실로 쓰는 면적이 200㎡ 이상이면 직통계단이 2개소 필요합니다(주차장·기계실은 거실이 아닙니다).' : '');
       const c0 = st || (need2 ? 2 : 1), e = est(c0);
       why += ' 평면이 ' + r1(f.L) + ' × ' + r1(f.W) + ' m이므로 계단 ' + c0 + '개를 고르게 두면 가장 먼 곳까지 직선으로 약 ' + r1(e) + ' m입니다(실제 보행거리는 더 깁니다).';
+      if (!stIn && f.stairAuto) why += ' 모델에서 계단실 ' + f.stairAuto.cores + '곳을 찾았고, 그 가운데 지상 1층에서 맨 위층까지 이어지는 것은 ' + f.stairAuto.direct + '곳입니다. 이 값으로 판정했습니다.';
+      else if (!stIn) why += ' 모델에서 계단으로 분류된 요소를 찾지 못했습니다. 계획한 직통계단 수를 넣으면 판정합니다.';
       if (st) { status = need2 && st < 2 ? 'bad' : e > limT ? 'warn' : 'ok'; if (status === 'bad') fix = '직통계단을 2개소 이상으로 늘리세요.'; else if (status === 'warn') fix = '계단을 ' + Math.ceil((f.L || 0) / (2 * Math.sqrt(Math.max(1, limT * limT - Math.pow((f.W || 0) / 2, 2))))) + '개 이상으로 늘리거나 평면 가운데로 옮겨 보행거리를 줄이세요.'; }
       if (tr) { if (tr > limT) { status = 'bad'; fix = '보행거리를 ' + limT + ' m 이하로 줄여야 합니다.'; } why += ' 넣은 최대 보행거리는 ' + r1(tr) + ' m입니다.'; }
       add({ id: 'stairs', grp: 'egress', title: '직통계단 수와 보행거리', status, value: (need2 ? '2개소 이상' : '1개소 이상') + ' · 보행거리 ' + limT + ' m 이하', why, fix, law: [BE + ' 제34조①②'] });
@@ -250,7 +254,7 @@
       if (n >= 6) t.push('6층 이상');
       if (isSpecial || flat) t.push('특수구조 건축물' + (flat && !isSpecial ? '(무량판 비율에 따라)' : ''));
       if (multi) t.push('다중이용 건축물'); else if (semi) t.push('준다중이용 건축물');
-      if (L.pilotis && n >= 3) t.push('3층 이상 필로티형식');
+      if (pil && n >= 3) t.push('3층 이상 필로티형식' + (pilAuto ? '(모델에서 1층이 필로티로 읽힘)' : ''));
       if (imp.g === '특') t.push('지진구역 Ⅰ의 중요도 특');
       const dig = (f.depth || 0) + (d && d.matT ? d.matT : 0);
       add({ id: 'eng', grp: 'struct', title: '건축구조기술사의 협력', status: t.length ? 'warn' : 'info', value: t.length ? '협력 필수 · ' + t.join(', ') : '의무 대상 아님', why: (t.length ? '이 계획안은 ' + t.join(', ') + '에 해당해, 설계자가 구조 안전을 확인할 때 건축구조기술사의 협력을 받아야 합니다. 학생 작품이라도 실제로 지으려면 구조 설계를 전문가가 맡는 규모라는 뜻입니다.' : '6층 이상, 특수구조, 다중이용·준다중이용, 3층 이상 필로티형식 건축물은 건축구조기술사의 협력을 받아야 합니다. 이 계획안은 해당하지 않습니다.') + (dig >= 10 ? ' 굴착 깊이가 약 ' + r1(dig) + ' m로 10 m 이상이어서 토질 및 기초 기술사 같은 토목 분야 기술사의 협력도 필요합니다.' : '') + (tot >= 10000 && U.c !== 'warehouse' ? ' 연면적 10,000㎡ 이상이므로 설비도 전기·기계 분야 기술사의 협력 대상입니다.' : ''), fix: t.length ? '구조 계획(기둥 배치, 코어, 전이, 캔틸레버)을 초기에 구조 전문가와 맞춰 보는 것을 전제로 일정을 잡으세요.' : '', law: [BE + ' 제91조의3', '구조기준 규칙 제61조'] });
