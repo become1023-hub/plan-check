@@ -9,7 +9,7 @@
   const num = (v) => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : 0; };
   const zoneOf = (id) => LD.ZONES.find((z) => z.id === id) || null;
   const BA = '건축법', BE = '건축법 시행령', FR = '피난·방화 규칙', LU = '국토계획법', LE = '국토계획법 시행령';
-  const DEFAULTS = { zone: '', ord: 'law', siteArea: '', bcr: '', far: '', roadW: '', frontage: '', northDist: '', northRes: true, dup: false, dupBcr: '', dupFar: '', dupH: '', park: '', land: '', stairs: '', travel: '', pilotis: false, sprinkler: true };
+  const DEFAULTS = { zone: '', ord: 'law', siteArea: '', bcr: '', far: '', roadW: '', frontage: '', northDist: '', northRes: true, dup: false, dupBcr: '', dupFar: '', dupH: '', park: '', land: '', stairs: '', travel: '', bUse: 'park', bRoom: '', pentOff: false, gAvg: '', gNorth: '', gRoad: '', zone2: '', zone2Area: '', pilotis: false, sprinkler: true };
 
   // 중요도 — 건축물의 구조기준 등에 관한 규칙 별표 11·12
   function importance(useId, f) {
@@ -30,8 +30,39 @@
     if (L.ord === 'seoul' && Z.seoul) { o.bcr = Z.seoul[0]; o.far = Z.seoul[1]; o.src = '서울특별시 도시계획 조례 제44·48조'; o.soft = false; }
     else if (L.ord === 'seoul') o.src += ' — 서울에는 없는 용도지역';
     else if (L.ord === 'custom') { if (num(L.bcr)) o.bcr = Math.min(num(L.bcr), Z.bcr); if (num(L.far)) o.far = Math.min(num(L.far), Z.far[1]); o.src = '직접 넣은 조례 값'; o.soft = !(num(L.bcr) && num(L.far)); }
+    // 두 용도지역에 걸친 대지(국토계획법 제84조①): 건폐율·용적률은 면적으로 가중평균. 가장 작은 부분이 330㎡를 넘으면 부분마다 따로 지켜야 한다
+    const Z2 = zoneOf(L.zone2), a2 = num(L.zone2Area), aT = num(L.siteArea);
+    if (Z2 && Z2.id !== Z.id && a2 > 0 && aT > a2) {
+      const o2 = limits(Z2, Object.assign({}, L, { zone2: '', dup: false })), w2 = a2 / aT, b1 = o.bcr, f1 = o.far;
+      o.bcr = Math.round((b1 * (1 - w2) + o2.bcr * w2) * 10) / 10; o.far = Math.round((f1 * (1 - w2) + o2.far * w2) * 10) / 10;
+      o.mix = { z2: Z2, a2, a1: aT - a2, b1, f1, b2: o2.bcr, f2: o2.far, small: Math.min(a2, aT - a2) <= 330, major: a2 > aT - a2 };
+      o.src += ' · 두 용도지역 가중평균(국토계획법 제84조)';
+    }
     if (L.dup) { if (num(L.dupBcr)) { o.bcr = num(L.dupBcr); o.dup = true; } if (num(L.dupFar)) { o.far = num(L.dupFar); o.dup = true; } if (o.dup) { o.src = '지구단위계획 지침 값'; o.soft = false; } }
     return o;
+  }
+
+  // 법규에서 쓰는 높이·층수·면적으로 바꾼다(건축법 시행령 제119조)
+  //  · 옥탑: 수평투영면적이 건축면적의 1/8 이하면 층수에서 빼고, 높이는 12 m를 넘는 부분만 넣는다(①5호 다목·9호). 바닥면적에서도 뺀다(①3호 라목)
+  //  · 필로티: 주차·통행에 쓰는 부분은 바닥면적에서 뺀다(①3호 다목). 법 제60조·제61조②를 볼 때는 필로티 층고를 뺀다(①5호)
+  //  · 지표면: 고저차가 있으면 가중평균한 수평면(②). 넣은 평균 지표면 높이만큼 높이를 줄인다
+  function legal(f, s) {
+    const L = Object.assign({}, DEFAULTS, s.law || {}), g = Object.assign({}, f), o = { Hraw: f.H, nRaw: f.nAbove, gfaRaw: f.gfaA, pent: null, gAvg: 0, pilH: 0, pilArea: 0, pil: false, pilAuto: false };
+    const ab = (f.floors || []).filter((x) => !x.below);
+    if (f.pent && !L.pentOff && f.nAbove - f.pent.floors >= 1) {
+      o.pent = f.pent; g.nAbove = f.nAbove - f.pent.floors; g.H = f.H - Math.min(12, f.pent.h); g.gfaA = Math.max(0, f.gfaA - f.pent.area);
+      if (f.plan && f.plan.floors && f.pent.h <= 12 && f.plan.floors.length > f.pent.floors) g.plan = Object.assign({}, f.plan, { floors: f.plan.floors.slice(0, f.plan.floors.length - f.pent.floors) });
+    }
+    const gIn = parseFloat(L.gAvg), gAvg = L.gAvg !== '' && isFinite(gIn) ? gIn : (f.siteZ ? f.siteZ.avg : 0);
+    if (Math.abs(gAvg) > 0.05) {
+      o.gAvg = gAvg; o.gAuto = !(L.gAvg !== '' && isFinite(gIn)); g.H = Math.max(0, g.H - gAvg);
+      const pl = g.plan || f.plan;
+      if (pl && pl.floors) g.plan = Object.assign({}, pl, { floors: pl.floors.map((x) => Object.assign({}, x, { top: Math.max(0, x.top - gAvg), bot: Math.max(0, x.bot - gAvg) })) });
+    }
+    o.pil = !!L.pilotis || !!(f.pilotisAuto && f.pilotisAuto.open); o.pilAuto = !L.pilotis && o.pil;
+    if (o.pil && ab.length >= 2) { o.pilH = ab[0].h; o.pilArea = Math.min(g.gfaA, 0.85 * (ab[0].area || 0) * (f.fpA && f.floors ? 1 : 1)); g.gfaA = Math.max(0, g.gfaA - o.pilArea); }
+    g.legal = o;
+    return g;
   }
 
   function check(f, s, d, use, sys) {
@@ -40,6 +71,10 @@
     const roadW = num(L.roadW), front = num(L.frontage), lim = limits(Z, L);
     const add = (o) => { out.push(o); return o; };
     // 계단 수와 필로티는 넣은 값이 없으면 모델에서 찾은 값을 쓴다
+    // 지하층의 용도: park 주차장·기계실(거실 없음) / room 판매·근린생활·업무 등 거실 / hall 공연장·집회장·관람장·전시장. 거실 비율을 넣지 않으면 70%로 본다(가정)
+    const bUse = nb > 0 ? (L.bUse || 'park') : 'park', bRatio = bUse === 'park' ? 0 : Math.min(1, Math.max(0.05, (num(L.bRoom) || 70) / 100));
+    const bFloor = nb > 0 ? (f.fpB || f.gfaB / nb) : 0, bRoomFloor = bFloor * bRatio, bRoomAll = bRoomFloor * nb;
+    const LG = f.legal || { pent: null, gAvg: 0, pilH: 0, pilArea: 0 };
     const pil = !!L.pilotis || !!(f.pilotisAuto && f.pilotisAuto.open), pilAuto = !L.pilotis && pil;
     const floors = (f.floors || []).filter((x) => !x.below);
     // floors는 아래층부터 차례로 들어 있다. k번째 지상층 = k + 1층
@@ -153,8 +188,8 @@
       const law = ['주차장법 제19조', '주차장법 시행령 제6조·별표 1'];
       if (!U.park) add({ id: 'park', grp: 'site', title: '부설주차장', status: 'info', value: '주택건설기준 적용', why: '공동주택의 주차 대수는 「주택건설기준 등에 관한 규정」 제27조에 따라 세대의 전용면적으로 계산합니다. 세대 구성이 정해지면 따로 계산해야 합니다.', law: law.concat(['주택건설기준 등에 관한 규정 제27조']) });
       else {
-        const need = Math.max(0, Math.floor(gfa / U.park + 0.5)), plan = num(L.park);
-        let status = 'info', why = U.n.replace(/\(.*\)/, '') + (U.park === 300 ? '은 그 밖의 건축물로 보아' : '은') + ' 시설면적 ' + U.park + '㎡당 1대를 둡니다. 지상 연면적 ' + n0(gfa) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층은 주차장으로 보고 뺐습니다). 지자체 조례가 이 기준을 강화하거나 완화할 수 있고, 서울처럼 더 많이 요구하는 곳이 많습니다.';
+        const pArea = gfa + bRoomAll, need = Math.max(0, Math.floor(pArea / U.park + 0.5)), plan = num(L.park);
+        let status = 'info', why = U.n.replace(/\(.*\)/, '') + (U.park === 300 ? '은 그 밖의 건축물로 보아' : '은') + ' 시설면적 ' + U.park + '㎡당 1대를 둡니다. ' + (bRoomAll > 0 ? '지상 연면적 ' + n0(gfa) + '㎡에 지하층 거실 ' + n0(bRoomAll) + '㎡를 더한 ' + n0(pArea) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층의 나머지는 주차장·기계실로 보고 뺐습니다).' : '지상 연면적 ' + n0(gfa) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층은 주차장·기계실로 보고 뺐습니다).') + ' 지자체 조례가 이 기준을 강화하거나 완화할 수 있고, 서울처럼 더 많이 요구하는 곳이 많습니다.';
         if (plan) { status = plan >= need ? 'ok' : 'bad'; why += ' 계획한 주차 대수는 ' + n0(plan) + '대입니다.'; }
         add({ id: 'park', grp: 'site', title: '부설주차장', status, value: '법령 기준 ' + n0(need) + '대', why, fix: status === 'bad' ? '주차 대수를 ' + n0(need) + '대 이상으로 늘리세요. 1대에 약 30~35㎡(통로 포함)가 듭니다.' : '', law, calc: [{ k: '주차 대수', f: '시설면적 ÷ ' + U.park + '㎡ (0.5 이상 올림)', v: n0(gfa) + ' ÷ ' + U.park + ' = ' + n0(need) + '대', ref: '주차장법 시행령 별표 1' }] });
       }
@@ -195,6 +230,22 @@
       if (st) { status = need2 && st < 2 ? 'bad' : e > limT ? 'warn' : 'ok'; if (status === 'bad') fix = '직통계단을 2개소 이상으로 늘리세요.'; else if (status === 'warn') fix = '계단을 ' + Math.ceil((f.L || 0) / (2 * Math.sqrt(Math.max(1, limT * limT - Math.pow((f.W || 0) / 2, 2))))) + '개 이상으로 늘리거나 평면 가운데로 옮겨 보행거리를 줄이세요.'; }
       if (tr) { if (tr > limT) { status = 'bad'; fix = '보행거리를 ' + limT + ' m 이하로 줄여야 합니다.'; } why += ' 넣은 최대 보행거리는 ' + r1(tr) + ' m입니다.'; }
       add({ id: 'stairs', grp: 'egress', title: '직통계단 수와 보행거리', status, value: (need2 ? '2개소 이상' : '1개소 이상') + ' · 보행거리 ' + limT + ' m 이하', why, fix, law: [BE + ' 제34조①②'] });
+      // 지하층을 거실로 쓸 때
+      if (nb > 0 && bUse !== 'park') {
+        const req = [], laws = [];
+        let bst = 'info', bfix = '';
+        const two = bRoomFloor >= 200;
+        if (two) { req.push('그 층 거실이 200㎡ 이상이므로 지하층에서 피난층이나 지상으로 통하는 직통계단을 2개소 이상 둡니다'); laws.push(BE + ' 제34조②5호'); if (st && st < 2) { bst = 'bad'; bfix = '지하층까지 내려가는 직통계단을 2개소 이상으로 늘리세요.'; } }
+        if (bRoomFloor >= 50 && !two) { req.push('그 층 거실이 50㎡ 이상이므로 직통계단 말고도 지상으로 통하는 비상탈출구(너비 0.75 m·높이 1.5 m 이상)와 환기통을 둡니다. 직통계단을 2개소 이상 두면 생략할 수 있습니다'); laws.push(FR + ' 제25조①1호·②'); }
+        if (bFloor >= 1000) { req.push('한 층의 바닥면적이 1,000㎡ 이상이므로 방화구획으로 나뉜 부분마다 직통계단을 1개소 이상 두고, 피난계단이나 특별피난계단의 구조로 합니다'); laws.push(FR + ' 제25조①2호'); }
+        if (bRoomFloor >= 1000) { req.push('그 층 거실 합계가 1,000㎡ 이상이므로 환기설비를 둡니다'); laws.push(FR + ' 제25조①3호'); }
+        if (bFloor >= 300) { req.push('한 층의 바닥면적이 300㎡ 이상이므로 식수용 급수전을 1개소 이상 둡니다'); laws.push(FR + ' 제25조①4호'); }
+        if (bUse === 'hall' && bRoomAll >= 3000) { req.push('공연장·집회장·관람장·전시장을 합계 3,000㎡ 이상 지하층에 두므로, 지하 각 층에서 건물 밖으로 나가 옥외 계단이나 경사로로 피난층에 이를 수 있게 천장이 열린 외부 공간(선큰)을 둡니다'); laws.push(BE + ' 제37조'); if (bst === 'info') bst = 'warn'; }
+        if (bUse === 'hall' && bRoomAll >= 300) { req.push('지하층에 둔 바닥면적 합계 300㎡ 이상의 공연장·집회장·관람장·전시장은 내화구조라도 직통계단까지의 보행거리를 50 m로 늘려 받지 못하고 30 m 이하로 해야 합니다'); laws.push(BE + ' 제34조①'); }
+        if (bUse === 'hall' && bRoomFloor >= 200 && !two) req.push('공연장·집회장으로 쓰는 층은 그 용도 면적이 200㎡ 이상이면 직통계단이 2개소 이상 필요합니다');
+        const useTxt = bUse === 'hall' ? '공연장·집회장·관람장·전시장' : '판매·근린생활·업무 등의 거실';
+        add({ id: 'basement', grp: 'egress', title: '지하층을 거실로 쓸 때', status: bst, value: '지하 ' + nb + '개 층 · 층당 거실 약 ' + n0(bRoomFloor) + '㎡', why: '지하층을 ' + useTxt + '로 쓰는 것으로 넣었습니다. 한 층의 바닥면적은 약 ' + n0(bFloor) + '㎡이고, 그중 ' + Math.round(bRatio * 100) + '%인 ' + n0(bRoomFloor) + '㎡를 거실로 보았습니다' + (num(L.bRoom) ? '' : '(비율을 넣지 않아 70%로 가정)') + '. ' + (req.length ? req.join('. ') + '.' : '면적이 작아 지하층에 따로 걸리는 기준이 없습니다.') + ' 지하층의 거실은 부설주차장 대수를 셀 때 시설면적에 들어가고, 용적률을 계산하는 연면적에서는 빠집니다.', fix: bfix, law: laws.length ? laws : [FR + ' 제25조'] });
+      }
       // 계단 종류
       const sp = n >= (U.c === 'apt' ? 16 : 11) || nb >= 3, es = n >= 5 || nb >= 2;
       if (es) add({ id: 'stairtype', grp: 'egress', title: '피난계단·특별피난계단', status: 'info', value: sp ? '특별피난계단 필요' : '피난계단 필요', why: '5층 이상이거나 지하 2층 이하인 층에 닿는 직통계단은 피난계단이나 특별피난계단으로 만들어야 합니다.' + (sp ? ' ' + (U.c === 'apt' ? '공동주택은 16층' : '11층') + ' 이상인 층이나 지하 3층 이하인 층(바닥면적 400㎡ 미만 층 제외)에 닿는 계단은 부속실을 둔 특별피난계단이어야 합니다.' : '') + (U.c === 'retail' ? ' 판매시설로 쓰는 층에서는 1개소 이상을 특별피난계단으로 합니다.' : '') + ' 계단실 면적을 평면에 반영했는지 확인하세요.', law: [BE + ' 제35조'] });
@@ -290,7 +341,7 @@
   }
 
   const GROUPS = [['zone', '용도지역과 규모'], ['site', '대지·조경·주차'], ['height', '높이'], ['egress', '피난·방화·승강기'], ['struct', '구조 관련 법규']];
-  const api = { check, importance, limits, zoneOf, DEFAULTS, GROUPS };
+  const api = { legal, check, importance, limits, zoneOf, DEFAULTS, GROUPS };
   if (node) module.exports = api;
   else root.BimLaw = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -140,6 +140,8 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <h3 class="sec">건물 조건</h3>
         <p class="hint">피난과 방화 규정을 판정하는 데 쓰는 값입니다. 용도지역, 건폐율, 일조처럼 대지에 딸린 규정은 대지 분석 탭에서 봅니다.</p>
         <form class="form" id="lawForm" autocomplete="off">
+          <label>지하층의 용도<select data-law="bUse" id="l-bUse"><option value="park">주차장·기계실</option><option value="room">판매·근린생활·업무 등 거실</option><option value="hall">공연장·집회장·관람장·전시장</option></select></label>
+          <label>지하층에서 거실로 쓰는 비율<span><input type="number" data-law="bRoom" id="l-bRoom" min="5" max="100" step="5" placeholder="70"><span class="u">%</span></span></label>
           <label>계획한 직통계단 수<span><input type="number" data-law="stairs" id="l-stairs" min="0" step="1" placeholder="모델에서 읽음"><span class="u">개</span></span></label>
           <div class="checks-inline">
             <label class="chk"><input type="checkbox" data-law="sprinkler" id="l-sprinkler">스프링클러 설치</label>
@@ -191,10 +193,16 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
           <label>건축선에서 띄울 거리(조례)<span><input type="number" data-law="sbRoad" id="l-sbRoad" min="0" max="6" step="0.1" placeholder="법령 하한"><span class="u">m</span></span></label>
           <label>인접 대지경계선에서 띄울 거리(조례)<span><input type="number" data-law="sbLot" id="l-sbLot" min="0" max="6" step="0.1" placeholder="법령 하한"><span class="u">m</span></span></label>
           <label>가로구역별 최고높이<span><input type="number" data-law="hStreet" id="l-hStreet" min="0" step="0.5" placeholder="지정 없음"><span class="u">m</span></span></label>
+          <label>둘째 용도지역(대지가 두 지역에 걸칠 때)<select data-law="zone2" id="l-zone2"></select></label>
+          <label>둘째 용도지역에 속한 면적<span><input type="number" data-law="zone2Area" id="l-zone2Area" min="0" step="1"><span class="u">㎡</span></span></label>
+          <label>평균 지표면 높이(1층 바닥 기준)<span><input type="number" data-law="gAvg" id="l-gAvg" step="0.1" placeholder="모델에서 읽음"><span class="u">m</span></span></label>
+          <label>정북 쪽 인접 대지의 지표면(우리 대지보다 높으면 +)<span><input type="number" data-law="gNorth" id="l-gNorth" step="0.1" placeholder="0"><span class="u">m</span></span></label>
+          <label>대지가 전면도로보다 높은 높이<span><input type="number" data-law="gRoad" id="l-gRoad" min="0" step="0.1" placeholder="0"><span class="u">m</span></span></label>
           <label>계획한 주차 대수<span><input type="number" data-law="park" id="l-park" min="0" step="1"><span class="u">대</span></span></label>
           <label>계획한 조경면적<span><input type="number" data-law="land" id="l-land" min="0" step="1"><span class="u">㎡</span></span></label>
           <div class="checks-inline">
             <label class="chk"><input type="checkbox" data-law="northRes" id="l-northRes">정북 쪽 인접 대지도 전용·일반주거지역</label>
+            <label class="chk"><input type="checkbox" data-law="pentOff" id="l-pentOff">맨 위 작은 층을 옥탑으로 보지 않음</label>
             <label class="chk"><input type="checkbox" data-law="dup" id="l-dup">지구단위계획구역 안</label>
           </div>
           <label class="l-dup">지구단위계획 건폐율<span><input type="number" data-law="dupBcr" id="l-dupBcr" min="0" step="1"><span class="u">%</span></span></label>

@@ -666,6 +666,22 @@
     f.cantFloor = cantAt ? cantAt.floor : null;
     f.based = based;
     f.transferRatio = based > 0 ? clamp(f.transfers / based, 0, 1) : (f.transfers > 0 ? 0.1 : 0);
+    // 옥탑: 맨 위에서부터, 그 층에 실제로 서 있는 형상의 윤곽 면적이 건축면적의 1/8 이하인 층(영 제119조①5호 다목·9호).
+    // 층의 바닥판은 아래층 지붕이라 넓게 잡히므로, 층을 잘라 얻은 윤곽(f.plan)으로 본다
+    f.pent = null;
+    if (above.length >= 2 && auto.fpA > 0 && f.plan && f.plan.floors && f.plan.floors.length === above.length) {
+      let k = 0, ph = 0, pa = 0, foot = 0;
+      for (let i = above.length - 1; i >= 1; i--) {
+        const hull = f.plan.floors[i].hull, ar = hull && hull.length >= 3 ? Math.abs(ST.area2(hull)) : Infinity;
+        if (ar <= auto.fpA / 8 + 0.5) { k++; ph += above[i].h; pa += above[i].area; foot = Math.max(foot, ar); } else break;
+      }
+      if (k) f.pent = { floors: k, h: ph, area: pa * pScale * pScale, foot: foot * pScale * pScale, name: above[above.length - k].name };
+    }
+    // 대지 지표면의 높낮이: 모델에 그린 대지(면)의 높이를 1층 바닥 기준으로 읽는다
+    f.siteZ = null;
+    { let z0 = Infinity, z1 = -Infinity, zs = 0, zn = 0;
+      for (const o of model.objects) { if (o.c !== 'site' || !o.tris || !o.pos) continue; for (let i = 1; i < o.tris * 9; i += 3) { const y = o.pos[i]; if (y < z0) z0 = y; if (y > z1) z1 = y; zs += y; zn++; } }
+      if (zn >= 3 && z1 - z0 > 0.3) f.siteZ = { min: z0 - gl, max: z1 - gl, avg: zs / zn - gl, diff: z1 - z0 }; }
     // 계단: 평면에서 4 m 안에 있는 계단 조각끼리 한 계단실로 묶고, 지상 1층에서 맨 위층 바닥까지 이어지면 직통계단으로 센다
     const stairObjs = objs.filter((o) => o.c === 'stair' && o.r && o.bb);
     f.stairAuto = null;

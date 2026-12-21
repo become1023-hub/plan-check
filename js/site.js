@@ -317,7 +317,11 @@
     const outPts = bld.filter((p) => !inside(p, poly) && E.every((e) => segDist(p, e.a, e.b) > 0.05)).length;
     // 높이 한계와 일조
     const caps = [];
-    if (num(L.hStreet)) caps.push({ k: '가로구역별 최고높이', h: num(L.hStreet), law: BA + ' 제60조' });
+    // 정북 인접 대지와 지표면 높이가 다르면 두 지표면의 평균 수평면에서 높이를 잰다(영 제119조①5호 나목)
+    const sunDz = Math.max(-30, Math.min(30, (parseFloat(L.gNorth) || 0) / 2));
+    // 가로구역 높이: 1층 전체가 필로티면 그 층고를 빼고, 대지가 전면도로보다 높으면 그 차의 1/2만큼 도로면을 올려 본다(영 제119조①5호)
+    const LGg = f.legal || { pilH: 0 }, roadUp = Math.max(0, parseFloat(L.gRoad) || 0), hsAdj = (LGg.pilH || 0) - roadUp / 2;
+    if (num(L.hStreet)) caps.push({ k: '가로구역별 최고높이' + (Math.abs(hsAdj) > 0.05 ? '(필로티 층고·도로 고저차를 반영해 ' + r1(num(L.hStreet) + hsAdj) + ' m로 봄)' : ''), h: num(L.hStreet) + hsAdj, law: BA + ' 제60조' });
     if (L.dzAlt && num(L.altH)) caps.push({ k: '고도지구', h: num(L.altH), law: LE + ' 제74조' });
     if (L.dup && num(L.dupH)) caps.push({ k: '지구단위계획', h: num(L.dupH), law: LU + ' 제52조' });
     if (L.dzAir && num(L.airH)) caps.push({ k: '비행안전·장애물 제한', h: num(L.airH), law: '공항시설법 제34조' });
@@ -332,7 +336,7 @@
       sun = { rows: [], worst: null };
       for (const x of floors) {
         let dm = Infinity; for (const p of x.hull) dm = Math.min(dm, northD(p));
-        const req = sunReq(x.top), row = { name: x.name, top: x.top, bot: x.bot, d: dm, req, margin: dm - req };
+        const req = sunReq(Math.max(0, x.top - sunDz)), row = { name: x.name, top: x.top, bot: x.bot, d: dm, req, margin: dm - req };
         sun.rows.push(row);
         if (!sun.worst || row.margin < sun.worst.margin) sun.worst = row;
       }
@@ -355,7 +359,7 @@
       if (ok) for (const c of cuts) if (inside(p, c.tri)) { ok = false; break; }
       if (!ok) continue;
       let h = Hcap;
-      if (sunOn) h = Math.min(h, sunMax(northD(p)));
+      if (sunOn) h = Math.min(h, sunMax(northD(p)) + sunDz);
       if (h <= 0) continue;
       gh[iy * nx + ix] = isFinite(h) ? h : 1e6;
       cells++;
@@ -402,6 +406,8 @@
     dzFire: false, dzAlt: false, dzView: false, dzPrevent: false, dzProtect: false, dzRestrict: false, dzHeritage: false, dzAir: false, dzGb: false };
 
   function analyze(f, s, d, use, sys) {
+    f = LW.legal(f, s);   // 옥탑·필로티·평균 지표면을 반영한 법규용 높이·층수·면적
+    const LG = f.legal;
     const L = Object.assign({}, LW.DEFAULTS, DEFAULTS, s.law || {}), Z = LW.zoneOf(L.zone), U = LD.USE[use.id] || LD.USE.office;
     const tot = f.gfaA + f.gfaB, H = f.H;
     const g = geometry(f, L, U, Z, tot);
@@ -474,6 +480,23 @@
       if (bad.length) why += ' 기준에 못 미치는 층: ' + bad.map((r) => r.name + '(' + r1(-r.margin) + ' m 부족)').join(', ') + '.';
       const calc = g.sun.rows.slice().reverse().map((r) => ({ k: r.name + ' · 윗면 ' + r1(r.top) + ' m', f: '필요 ' + r1(r.req) + ' m', v: '실제 ' + r1(r.d) + ' m' + (r.margin < -0.05 ? ' — ' + r1(-r.margin) + ' m 부족' : ''), ref: BA + ' 제61조①' }));
       add({ id: 'sun', grp: 'height', title: '일조 높이 제한(정북 방향)', status: bad.length ? 'bad' : 'ok', value: bad.length ? bad.length + '개 층이 사선을 넘음' : '모든 층이 사선 안', why, fix: bad.length ? '사선을 넘는 층을 정북 쪽에서 물려 계단식으로 만들거나, 건물을 남쪽으로 옮기세요.' : '', law: [BA + ' 제61조①', BE + ' 제86조②⑥·제119조①5호'].concat(L.ord === 'seoul' ? ['서울특별시 건축 조례 제35조'] : []), calc, calcTitle: '층별 정북 거리 보기' });
+    }
+    {
+      // 높이·층수·면적을 법규 기준으로 바꾼 내역을 보여 준다
+      const ap = [], laws = [];
+      if (LG.pent) { ap.push('맨 위 ' + LG.pent.floors + '개 층(' + LG.pent.name + ', 윤곽 약 ' + n0(LG.pent.foot) + '㎡)은 수평투영면적이 건축면적의 1/8 이하여서 옥탑(계단탑·승강기탑)으로 보았습니다. 층수와 바닥면적에서 빼고, 높이는 12 m를 넘는 부분만 넣었습니다. 그래서 층수는 ' + LG.nRaw + '층이 아니라 ' + f.nAbove + '층, 높이는 ' + r1(LG.Hraw) + ' m가 아니라 ' + r1(LG.Hraw - Math.min(12, LG.pent.h)) + ' m로 셉니다. 사람이 머무는 방이라면 옥탑이 아니므로 대지 조건에서 "맨 위 작은 층을 옥탑으로 보지 않음"을 켜세요'); laws.push(BE + ' 제119조①5호 다목·9호'); }
+      if (LG.pil) { ap.push('1층이 필로티여서' + (LG.pilAuto ? '(모델에서 읽음)' : '') + ' 1층 바닥면적의 85%인 ' + n0(LG.pilArea) + '㎡를 주차·통행에 쓰는 부분으로 보고 용적률 계산에서 뺐습니다(85%는 계단실·승강기실을 뺀 가정값). 가로구역 높이 제한과 공동주택 채광 거리를 볼 때는 필로티 층고 ' + r1(LG.pilH) + ' m를 뺍니다. 정북 일조에는 이 특례가 없습니다'); laws.push(BE + ' 제119조①3호 다목·5호'); }
+      if (LG.gAvg) { ap.push('지표면에 고저차가 있어 가중평균한 지표면을 1층 바닥보다 ' + r1(Math.abs(LG.gAvg)) + ' m ' + (LG.gAvg > 0 ? '높게' : '낮게') + ' 잡았습니다' + (LG.gAuto ? '(모델의 대지 면에서 읽은 평균)' : '(넣은 값)') + '. 높이는 이 면에서 잽니다' + (f.siteZ && f.siteZ.diff > 3 ? '. 고저차가 ' + r1(f.siteZ.diff) + ' m로 3 m를 넘으면 법은 3 m 구간마다 지표면을 따로 정하는데, 여기서는 전체를 하나의 평균으로 보았습니다(가정)' : '')); laws.push(BE + ' 제119조②'); }
+      const gN = parseFloat(L.gNorth) || 0, gR = Math.max(0, parseFloat(L.gRoad) || 0);
+      if (gN) { ap.push('정북 쪽 인접 대지의 지표면이 ' + r1(Math.abs(gN)) + ' m ' + (gN > 0 ? '높아서' : '낮아서') + ', 일조 높이는 두 지표면의 평균 수평면(' + (gN > 0 ? '+' : '−') + r1(Math.abs(gN) / 2) + ' m)에서 쟀습니다'); laws.push(BE + ' 제119조①5호 나목'); }
+      if (gR) { ap.push('대지가 전면도로보다 ' + r1(gR) + ' m 높아서, 가로구역 높이를 볼 때 도로면이 ' + r1(gR / 2) + ' m 올라온 것으로 보았습니다'); laws.push(BE + ' 제119조①5호 가목'); }
+      add({ id: 'legalh', grp: 'height', title: '높이·층수·면적을 세는 방법', status: 'info', value: ap.length ? '반영 ' + ap.length + '건 · 높이 ' + r1(H) + ' m · ' + f.nAbove + '층' : '높이 ' + r1(H) + ' m · ' + f.nAbove + '층', why: ap.length ? ap.join('. ') + '.' : '옥탑(건축면적의 1/8 이하인 맨 위층), 1층 필로티, 지표면 고저차가 있으면 법규에서 세는 높이·층수·면적이 달라집니다. 이 계획안에서는 해당하는 것을 찾지 못해 모델의 값을 그대로 썼습니다. 대지에 고저차가 있으면 대지 조건에서 평균 지표면 높이를 넣으세요.', law: laws.length ? laws : [BE + ' 제119조'] });
+    }
+    if (lim && lim.mix) {
+      const m = lim.mix, sm = m.small;
+      add({ id: 'zone2', grp: 'zone', title: '두 용도지역에 걸친 대지', status: m.major ? 'warn' : sm ? 'info' : 'warn', value: '건폐율 ' + lim.bcr + '% · 용적률 ' + lim.far + '% (가중평균)',
+        why: '대지가 ' + Z.name + ' ' + n0(m.a1) + '㎡와 ' + m.z2.name + ' ' + n0(m.a2) + '㎡에 걸칩니다. 건폐율은 (' + n0(m.a1) + ' × ' + m.b1 + ' + ' + n0(m.a2) + ' × ' + m.b2 + ') ÷ ' + n0(m.a1 + m.a2) + ' = ' + lim.bcr + '%, 용적률은 같은 방법으로 ' + lim.far + '%입니다. ' + (sm ? '작은 쪽이 330㎡ 이하이므로 대지 전체에 이 가중평균 값을 쓰고, 그 밖의 건축 제한(지을 수 있는 용도, 층수, 일조 등)은 넓은 쪽인 ' + (m.major ? m.z2.name : Z.name) + '의 규정을 따릅니다.' : '작은 쪽이 330㎡를 넘으므로 원칙은 부분마다 그 용도지역의 건폐율·용적률·용도 제한을 따로 지키는 것입니다. 전체 합계로는 위 가중평균과 같지만, 건물이 어느 쪽에 얼마나 놓이는지에 따라 한쪽에서 넘을 수 있어 따로 확인해야 합니다.') + (m.major ? ' 둘째 용도지역이 더 넓습니다. 위 "용도지역"에 넓은 쪽을 고르고 좁은 쪽을 둘째로 넣어야 용도·층수·일조 판정이 맞습니다.' : '') + ' 도로변에 띠 모양으로 지정된 상업지역에 걸친 대지는 기준이 660㎡입니다. 고도지구에 걸치면 전체에 고도지구 규정을, 녹지지역에 걸치면 부분마다 따로 적용합니다.',
+        fix: m.major ? '용도지역과 둘째 용도지역을 서로 바꿔 넣으세요.' : sm ? '' : '배치도에서 용도지역 경계선을 긋고, 건물이 각 부분에 놓인 면적으로 건폐율·용적률을 따로 계산해 보세요.', law: [LU + ' 제84조', LE + ' 제94조'] });
     }
     {
       const caps = g.ok ? g.caps : [], law = [BA + ' 제60조', BE + ' 제119조①5호'];

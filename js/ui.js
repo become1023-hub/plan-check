@@ -49,6 +49,7 @@
     for (const k of ['rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj']) $('r-' + k).value = S[k];
     // 법규: 용도지역 목록
     const grp = []; for (const z of LD.ZONES) if (grp.indexOf(z.grp) < 0) grp.push(z.grp);
+    $('l-zone2').innerHTML = '<option value="">없음</option>' + grp.map((g) => '<optgroup label="' + g + '">' + LD.ZONES.filter((z) => z.grp === g).map((z) => '<option value="' + z.id + '">' + z.name + '</option>').join('') + '</optgroup>').join('');
     $('l-zone').innerHTML = '<option value="">고르세요</option>' + grp.map((g) => '<optgroup label="' + g + '">' + LD.ZONES.filter((z) => z.grp === g).map((z) => '<option value="' + z.id + '">' + z.name + '</option>').join('') + '</optgroup>').join('');
     syncLaw();
   }
