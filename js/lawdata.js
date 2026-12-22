@@ -3,8 +3,9 @@
 (function (root) {
   'use strict';
 
-  // 건축법 시행령 별표 1의 용도 가운데 이 앱이 다루는 16가지. 순서는 PERMIT 문자열의 자리와 같다.
-  const CATS = ['apt', 'multi', 'office', 'retail', 'hotel', 'exhibit', 'perform', 'hospital', 'research', 'school', 'library', 'sport', 'religion', 'factory', 'warehouse', 'broadcast'];
+  // 건축법 시행령 별표 1의 용도 가운데 이 앱이 다루는 19가지. 순서는 PERMIT 문자열의 자리와 같다.
+  // 끝의 세 자리: power 발전시설(제25호) · recycle 자원순환 관련 시설(제22호) · hazard 위험물 저장 및 처리 시설(제19호, 제조소·저장소·취급소 기준)
+  const CATS = ['apt', 'multi', 'office', 'retail', 'hotel', 'exhibit', 'perform', 'hospital', 'research', 'school', 'library', 'sport', 'religion', 'factory', 'warehouse', 'broadcast', 'power', 'recycle', 'hazard'];
 
   // 앱의 용도 → 법령상 용도와 각종 기준
   // park: 부설주차장 시설면적(㎡)당 1대(주차장법 시행령 별표 1), ev: 승용승강기 구분(설비규칙 별표 1의2), fire: 내화 성능 구분(피난방화규칙 별표 1),
@@ -27,40 +28,40 @@
     gym: { c: 'sport', n: '운동시설', park: 150, ev: 3, fire: 'gen', st: 'd', semi: 1 },
     religion: { c: 'religion', n: '종교시설', park: 150, ev: 3, fire: 'gen', st: 'a', open: 1, multi: 1, semi: 1, hall: 1 },
     factory: { c: 'factory', n: '공장', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1 },
-    // 아래 6개는 가정으로 연 용도. unver: 용도지역별 허용 여부 표에 아직 자리가 없는 법령상 용도(판정하지 않고 확인 필요로 둔다)
+    // 아래 6개는 가정으로 연 용도. 법령상 용도는 건축법 시행령 별표 1(2026. 11. 10. 개정) 원문과 대조했다
     mixed: { c: 'office', n: '복합 용도(공동주택 + 업무시설 + 판매시설)', park: 150, ev: 1, fire: 'res', st: 'b', open: 1, multi: 1, semi: 1, also: ['apt', 'retail'], asm: 1 },
     battery: { c: 'factory', n: '공장(이차전지)', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1 },
     bio: { c: 'factory', n: '공장(바이오의약)', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1 },
-    chem: { c: 'factory', n: '공장(석유화학) · 위험물 저장 및 처리 시설', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1, unver: '공장과 위험물 저장 및 처리 시설' },
-    power: { c: 'factory', n: '발전시설', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1, unver: '발전시설' },
-    water: { c: 'factory', n: '자원순환 관련 시설(하수 등 처리시설) 또는 정수장', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1, unver: '자원순환 관련 시설(하수 등 처리시설) 또는 제1종 근린생활시설(정수장)' }
+    chem: { c: 'factory', n: '공장(석유화학)과 위험물 저장 및 처리 시설', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1, also: ['hazard'] },
+    power: { c: 'power', n: '발전시설', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1 },
+    water: { c: 'recycle', n: '자원순환 관련 시설(하수 등 처리시설)', park: 350, ev: 3, fire: 'ind', st: 'd', ind: 1, asm: 1 }
   };
 
   // 용도지역 21종. bcr: 건폐율 상한(영 제84조①), far: 용적률 범위(영 제85조①), seoul: [건폐율, 용적률](서울특별시 도시계획 조례 제44·48조),
   // tbl: 영 별표 번호, cap: 별표 머리말의 층수 제한, sun: 정북 일조 높이 제한 적용(건축법 제61조①), open: 공개공지 대상 지역(건축법 제43조①),
   // noLand: 조경 의무 제외 지역(건축법 시행령 제27조①), permit: CATS 순서로 o 가능 · p 가능하나 조례로 금지할 수 있음 · c 조례가 정하면 가능 · x 불가
   const ZONES = [
-    { id: 'r1x', name: '제1종전용주거지역', grp: '주거지역', bcr: 50, far: [50, 100], seoul: [50, 100], tbl: 2, sun: 1, permit: 'xcxxxcxxxcxxcxxx' },
-    { id: 'r2x', name: '제2종전용주거지역', grp: '주거지역', bcr: 50, far: [50, 150], seoul: [40, 120], tbl: 3, sun: 1, permit: 'ooxxxcxxxcxxcxxx' },
-    { id: 'r1', name: '제1종일반주거지역', grp: '주거지역', bcr: 60, far: [100, 200], seoul: [60, 150], tbl: 4, cap: 4, sun: 1, open: 1, permit: 'xoccxcxccocccccc' },
-    { id: 'r2', name: '제2종일반주거지역', grp: '주거지역', bcr: 60, far: [100, 250], seoul: [60, 200], tbl: 5, sun: 1, open: 1, permit: 'ooccxccccoccoccc' },
-    { id: 'r3', name: '제3종일반주거지역', grp: '주거지역', bcr: 50, far: [100, 300], seoul: [50, 250], tbl: 6, sun: 1, open: 1, permit: 'ooccxccccoccoccc' },
-    { id: 'rs', name: '준주거지역', grp: '주거지역', bcr: 70, far: [200, 500], seoul: [60, 400], tbl: 7, open: 1, permit: 'ooopxooooooooppo' },
-    { id: 'cc', name: '중심상업지역', grp: '상업지역', bcr: 90, far: [200, 1500], seoul: [60, 1000], tbl: 8, open: 1, com: 1, permit: 'xxooooooopoooxpo' },
-    { id: 'cg', name: '일반상업지역', grp: '상업지역', bcr: 80, far: [200, 1300], seoul: [60, 800], tbl: 9, open: 1, com: 1, permit: 'ppooooooooooopoo' },
-    { id: 'cn', name: '근린상업지역', grp: '상업지역', bcr: 70, far: [200, 900], seoul: [60, 600], tbl: 10, open: 1, com: 1, permit: 'ppopoooooooooppo' },
-    { id: 'cd', name: '유통상업지역', grp: '상업지역', bcr: 80, far: [200, 1100], seoul: [60, 600], tbl: 11, open: 1, com: 1, permit: 'xxoopooxpppppxop' },
-    { id: 'ix', name: '전용공업지역', grp: '공업지역', bcr: 70, far: [150, 300], seoul: [60, 200], tbl: 12, ind: 1, permit: 'xxxcxcxccxxxxooc' },
-    { id: 'ig', name: '일반공업지역', grp: '공업지역', bcr: 70, far: [150, 350], seoul: [60, 200], tbl: 13, ind: 1, permit: 'xxcoxcxccccxcooc' },
-    { id: 'is', name: '준공업지역', grp: '공업지역', bcr: 70, far: [150, 400], seoul: [60, 400], tbl: 14, open: 1, semiInd: 1, permit: 'ppoppoooooopppoo' },
-    { id: 'gp', name: '보전녹지지역', grp: '녹지지역', bcr: 20, far: [50, 80], seoul: [20, 50], tbl: 15, cap: 4, noLand: 1, permit: 'xxxxxcxcxoxxcxxx' },
-    { id: 'ga', name: '생산녹지지역', grp: '녹지지역', bcr: 20, far: [50, 100], seoul: [20, 50], tbl: 16, cap: 4, noLand: 1, permit: 'xcxxxcxccoxcxcco' },
-    { id: 'gn', name: '자연녹지지역', grp: '녹지지역', bcr: 20, far: [50, 100], seoul: [20, 50], tbl: 17, cap: 4, noLand: 1, permit: 'xcxcccccooooccco' },
-    { id: 'mp', name: '보전관리지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 18, cap: 4, noLand: 1, permit: 'xxxxxxxcxoxxcxxc' },
-    { id: 'ma', name: '생산관리지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 19, cap: 4, noLand: 1, permit: 'xcxxxxxcxoxxxcxc' },
-    { id: 'mg', name: '계획관리지역', grp: '관리·농림·자연환경', bcr: 40, far: [50, 100], tbl: 20, cap: 4, noLand: 1, permit: 'xpxxpppppooppcpo' },
-    { id: 'af', name: '농림지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 21, noLand: 1, permit: 'xxxxxxxcxoxxcxxc' },
-    { id: 'ne', name: '자연환경보전지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 22, noLand: 1, permit: 'xxxxxxxxxoxxcxxx' }
+    { id: 'r1x', name: '제1종전용주거지역', grp: '주거지역', bcr: 50, far: [50, 100], seoul: [50, 100], tbl: 2, sun: 1, permit: 'xcxxxcxxxcxxcxxxxxx' },
+    { id: 'r2x', name: '제2종전용주거지역', grp: '주거지역', bcr: 50, far: [50, 150], seoul: [40, 120], tbl: 3, sun: 1, permit: 'ooxxxcxxxcxxcxxxxxx' },
+    { id: 'r1', name: '제1종일반주거지역', grp: '주거지역', bcr: 60, far: [100, 200], seoul: [60, 150], tbl: 4, cap: 4, sun: 1, open: 1, permit: 'xoccxcxccocccccccxx' },
+    { id: 'r2', name: '제2종일반주거지역', grp: '주거지역', bcr: 60, far: [100, 250], seoul: [60, 200], tbl: 5, sun: 1, open: 1, permit: 'ooccxccccoccoccccxx' },
+    { id: 'r3', name: '제3종일반주거지역', grp: '주거지역', bcr: 50, far: [100, 300], seoul: [50, 250], tbl: 6, sun: 1, open: 1, permit: 'ooccxccccoccoccccxx' },
+    { id: 'rs', name: '준주거지역', grp: '주거지역', bcr: 70, far: [200, 500], seoul: [60, 400], tbl: 7, open: 1, permit: 'ooopxooooooooppopxp' },
+    { id: 'cc', name: '중심상업지역', grp: '상업지역', bcr: 90, far: [200, 1500], seoul: [60, 1000], tbl: 8, open: 1, com: 1, permit: 'xxooooooopoooxpooxp' },
+    { id: 'cg', name: '일반상업지역', grp: '상업지역', bcr: 80, far: [200, 1300], seoul: [60, 800], tbl: 9, open: 1, com: 1, permit: 'ppooooooooooopoooxp' },
+    { id: 'cn', name: '근린상업지역', grp: '상업지역', bcr: 70, far: [200, 900], seoul: [60, 600], tbl: 10, open: 1, com: 1, permit: 'ppopoooooooooppopxp' },
+    { id: 'cd', name: '유통상업지역', grp: '상업지역', bcr: 80, far: [200, 1100], seoul: [60, 600], tbl: 11, open: 1, com: 1, permit: 'xxoopooxpppppxoppxp' },
+    { id: 'ix', name: '전용공업지역', grp: '공업지역', bcr: 70, far: [150, 300], seoul: [60, 200], tbl: 12, ind: 1, permit: 'xxxcxcxccxxxxoocooo' },
+    { id: 'ig', name: '일반공업지역', grp: '공업지역', bcr: 70, far: [150, 350], seoul: [60, 200], tbl: 13, ind: 1, permit: 'xxcoxcxccccxcoocooo' },
+    { id: 'is', name: '준공업지역', grp: '공업지역', bcr: 70, far: [150, 400], seoul: [60, 400], tbl: 14, open: 1, semiInd: 1, permit: 'ppoppoooooopppooooo' },
+    { id: 'gp', name: '보전녹지지역', grp: '녹지지역', bcr: 20, far: [50, 80], seoul: [20, 50], tbl: 15, cap: 4, noLand: 1, permit: 'xxxxxcxcxoxxcxxxxxx' },
+    { id: 'ga', name: '생산녹지지역', grp: '녹지지역', bcr: 20, far: [50, 100], seoul: [20, 50], tbl: 16, cap: 4, noLand: 1, permit: 'xcxxxcxccoxcxccoocc' },
+    { id: 'gn', name: '자연녹지지역', grp: '녹지지역', bcr: 20, far: [50, 100], seoul: [20, 50], tbl: 17, cap: 4, noLand: 1, permit: 'xcxcccccoooocccoooc' },
+    { id: 'mp', name: '보전관리지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 18, cap: 4, noLand: 1, permit: 'xxxxxxxcxoxxcxxccxc' },
+    { id: 'ma', name: '생산관리지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 19, cap: 4, noLand: 1, permit: 'xcxxxxxcxoxxxcxcocc' },
+    { id: 'mg', name: '계획관리지역', grp: '관리·농림·자연환경', bcr: 40, far: [50, 100], tbl: 20, cap: 4, noLand: 1, permit: 'xpxxpppppooppcpooop' },
+    { id: 'af', name: '농림지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 21, noLand: 1, permit: 'xxxxxxxcxoxxcxxcocx' },
+    { id: 'ne', name: '자연환경보전지역', grp: '관리·농림·자연환경', bcr: 20, far: [50, 80], tbl: 22, noLand: 1, permit: 'xxxxxxxxxoxxcxxxcxx' }
   ];
 
   // 별표의 세부 조건. max: 해당 용도 바닥면적 합계 한도(㎡), incl: 한도 값 포함(이하), road: 접해야 하는 도로 너비(m)
@@ -72,6 +73,18 @@
   const elem = { t: '초등학교는 법령상 가능하고, 유치원·중학교·고등학교는 조례가 정해야 합니다.' };
   const agri = { t: '농업·임업·축산업·수산업용 창고만 지을 수 있습니다.' };
   const NOTE = {
+    // 발전시설·자원순환·위험물(국토계획법 시행령 별표 4~11·15·16·21)
+    'r1.hazard': { t: '조례로 허용할 수 있는 위험물 시설은 주유소·석유판매소·액화가스 취급소와 판매소·도료류 판매소 등에 한합니다. 위험물 제조소·저장소는 지을 수 없습니다.' },
+    'r2.hazard': { t: '조례로 허용할 수 있는 위험물 시설은 주유소·석유판매소·액화가스 취급소와 판매소·도료류 판매소 등에 한합니다. 위험물 제조소·저장소는 지을 수 없습니다.' },
+    'r3.hazard': { t: '조례로 허용할 수 있는 위험물 시설은 주유소·석유판매소·액화가스 취급소와 판매소·도료류 판매소 등에 한합니다. 위험물 제조소·저장소는 지을 수 없습니다.' },
+    'rs.hazard': { t: '시내버스 차고지 밖의 액화석유가스 충전소와 고압가스 충전소는 법령으로 금지됩니다.' },
+    'cc.hazard': { t: '시내버스 차고지 밖의 액화석유가스 충전소와 고압가스 충전소는 법령으로 금지됩니다.' },
+    'cg.hazard': { t: '시내버스 차고지 밖의 액화석유가스 충전소와 고압가스 충전소는 법령으로 금지됩니다.' },
+    'cn.hazard': { t: '시내버스 차고지 밖의 액화석유가스 충전소와 고압가스 충전소는 법령으로 금지됩니다.' },
+    'cd.hazard': { t: '시내버스 차고지 밖의 액화석유가스 충전소와 고압가스 충전소는 법령으로 금지됩니다.' },
+    'gp.hazard': { t: '조례로 허용할 수 있는 것은 액화석유가스 충전소와 고압가스 충전·저장소뿐입니다.' },
+    'af.hazard': { t: '조례로 허용할 수 있는 것은 액화석유가스 충전소와 고압가스 충전·저장소뿐입니다.' },
+    'ga.hazard': { t: '액화석유가스 충전소와 고압가스 충전·저장소는 법령상 지을 수 있고, 그 밖의 위험물 시설은 조례가 정해야 합니다.' },
     'r1x.multi': { t: '연립주택과 다세대주택만 해당합니다.' }, 'r1x.apt': { t: '아파트는 지을 수 없습니다.' },
     'r1x.exhibit': { max: 1000, t: '박물관·미술관·기념관으로 바닥면적 합계 1,000㎡ 미만이어야 합니다.' }, 'r2x.exhibit': { max: 1000, t: '박물관·미술관·기념관으로 바닥면적 합계 1,000㎡ 미만이어야 합니다.' },
     'r1x.religion': { max: 1000, t: '바닥면적 합계 1,000㎡ 미만이어야 합니다.' }, 'r2x.religion': { max: 1000, t: '바닥면적 합계 1,000㎡ 미만이어야 합니다.' },
@@ -123,7 +136,17 @@
     { n: '주택건설기준 등에 관한 규정', d: '제14조의2(개정 2026. 5. 6.)', u: 'https://www.law.go.kr/법령/주택건설기준등에관한규정' },
     { n: '건설기술 진흥법 시행령', d: '제98조', u: 'https://www.law.go.kr/법령/건설기술진흥법시행령' },
     { n: '서울특별시 도시계획 조례', d: '시행 2026. 7. 13. 제44·48·49조', u: 'https://www.law.go.kr/자치법규/서울특별시도시계획조례' },
-    { n: '서울특별시 건축 조례', d: '시행 2026. 11. 12. 제24·26·35조', u: 'https://www.law.go.kr/자치법규/서울특별시건축조례' }
+    { n: '서울특별시 건축 조례', d: '시행 2026. 11. 12. 제24·26·35조', u: 'https://www.law.go.kr/자치법규/서울특별시건축조례' },
+    { n: '소방시설 설치 및 관리에 관한 법률 시행령', d: '별표 4(개정 2026. 9. 29.)·별표 7, 제9조', u: 'https://www.law.go.kr/법령/소방시설설치및관리에관한법률시행령' },
+    { n: '장애인·노인·임산부 등의 편의증진 보장에 관한 법률 시행령', d: '별표 1(개정 2024. 9. 19.)·별표 2(개정 2026. 11. 10.)', u: 'https://www.law.go.kr/법령/장애인ㆍ노인ㆍ임산부등의편의증진보장에관한법률시행령' },
+    { n: '녹색건축물 조성 지원법 시행령', d: '제10조·제11조의3·제12조, 별표 1(개정 2025. 10. 1.)', u: 'https://www.law.go.kr/법령/녹색건축물조성지원법시행령' },
+    { n: '도시교통정비 촉진법 시행령', d: '별표 1(개정 2024. 2. 6.) 교통영향평가 대상', u: 'https://www.law.go.kr/법령/도시교통정비촉진법시행령' },
+    { n: '지하안전관리에 관한 특별법 시행령', d: '제13조·제23조 지하안전평가 대상', u: 'https://www.law.go.kr/법령/지하안전관리에관한특별법시행령' },
+    { n: '초고층 및 지하연계 복합건축물 재난관리에 관한 특별법', d: '제2조·제6조 사전재난영향평가', u: 'https://www.law.go.kr/법령/초고층및지하연계복합건축물재난관리에관한특별법' },
+    { n: '경관법', d: '제28조 건축물의 경관 심의', u: 'https://www.law.go.kr/법령/경관법' },
+    { n: '교육환경 보호에 관한 법률', d: '제6조 교육환경평가', u: 'https://www.law.go.kr/법령/교육환경보호에관한법률' },
+    { n: '주택건설기준 등에 관한 규정', d: '제14조의2·제15조·제25조·제27조·제55조의2', u: 'https://www.law.go.kr/법령/주택건설기준등에관한규정' },
+    { n: '주택법 시행령', d: '제27조 사업계획승인 대상', u: 'https://www.law.go.kr/법령/주택법시행령' }
   ];
 
   const api = { CATS, USE, ZONES, NOTE, FIRE, EV, LAWS };

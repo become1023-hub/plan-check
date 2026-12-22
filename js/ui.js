@@ -1,7 +1,7 @@
 /* ui.js — 화면 조립과 상호작용. 상태는 S(조건)와 model(올린 모델) 두 가지뿐이다. */
 (function () {
   'use strict';
-  const D = BimData, M = BimModel, A = BimAnalysis, L = BimLoaders, V = BimViewer, C = BimCharts, LD = BimLawData, LW = BimLaw, ST = BimSite, SM = BimSiteMap;
+  const D = BimData, M = BimModel, A = BimAnalysis, L = BimLoaders, V = BimViewer, C = BimCharts, LD = BimLawData, LW = BimLaw, ST = BimSite, SM = BimSiteMap, OD = window.BimOrdData;
   const $ = (id) => document.getElementById(id);
   const esc = C.esc, won = C.won;
   const int = (x) => Math.round(x).toLocaleString('ko-KR');
@@ -51,6 +51,12 @@
     const grp = []; for (const z of LD.ZONES) if (grp.indexOf(z.grp) < 0) grp.push(z.grp);
     $('l-zone2').innerHTML = '<option value="">없음</option>' + grp.map((g) => '<optgroup label="' + g + '">' + LD.ZONES.filter((z) => z.grp === g).map((z) => '<option value="' + z.id + '">' + z.name + '</option>').join('') + '</optgroup>').join('');
     $('l-zone').innerHTML = '<option value="">고르세요</option>' + grp.map((g) => '<optgroup label="' + g + '">' + LD.ZONES.filter((z) => z.grp === g).map((z) => '<option value="' + z.id + '">' + z.name + '</option>').join('') + '</optgroup>').join('');
+    // 건폐율·용적률 기준: 법령 상한 · 직접 입력 · 지역 조례(시·도별 묶음). 조례 이름은 바깥 자료에서 온 글자이므로 esc로 감싼다
+    if (OD) {
+      const sd = []; for (const r of OD.REG) if (sd.indexOf(r.sido) < 0) sd.push(r.sido);
+      $('l-ord').innerHTML = '<option value="law">법령 상한(조례 미반영)</option><option value="custom">조례 값 직접 입력</option>' + sd.map((g) => '<optgroup label="' + esc(g) + '">' +
+        OD.REG.filter((r) => r.sido === g).map((r) => '<option value="' + (r.key === '서울특별시/_본청' ? 'seoul' : 'o:' + esc(r.key)) + '">' + esc(r.n) + (r.nv ? ' (값을 읽지 못함)' : '') + '</option>').join('') + '</optgroup>').join('');
+    }
     syncLaw();
   }
   function syncLaw() {
@@ -60,6 +66,8 @@
   }
   function lawVis() {
     const vis = (cls, on) => document.querySelectorAll('#siteForm .' + cls).forEach((el) => { el.hidden = !on; });
+    { const R = OD && OD.get(S.law.ord), el = $('ordNote'); if (el) { el.hidden = !R; if (R) el.textContent = R.nv ? R.o + '(시행 ' + R.e + ')는 건폐율·용적률을 별표로 정해 값을 읽지 못했습니다. 법령 상한으로 계산하니 "조례 값 직접 입력"을 쓰세요.' :
+      (S.law.ordAuto ? '지도에서 고른 주소에 맞춰 골랐습니다. ' : '') + R.o + '(시행 ' + R.e + ') ' + R.ba + '·' + R.fa + '에서 읽은 값입니다.' + (R.la ? ' 조경 비율은 ' + R.lo + '에서 읽었습니다.' : ' 조경 비율은 이 지역 건축 조례에서 읽지 못해 법령 기준으로 안내합니다.') + ' 대지 안의 공지, 주차장 설치기준처럼 조례의 별표로 정한 값은 아직 반영하지 않았습니다.'; } }
     vis('l-custom', S.law.ord === 'custom'); vis('l-dup', !!S.law.dup); vis('l-alt', !!S.law.dzAlt); vis('l-air', !!S.law.dzAir);
     vis('l-rect', S.law.siteMode === 'rect' || !(facts && facts.siteRaw));
   }
@@ -261,7 +269,7 @@
     let lead = '';
     if (bad.length) lead = '법규에 어긋날 수 있는 항목이 <b>' + bad.length + '건</b> 있습니다: ' + bad.map((c) => esc(c.title)).join(', ') + '.' + (warn.length ? ' 확인이 필요한 항목은 ' + warn.length + '건입니다.' : '');
     else if (warn.length) lead = '어긋나는 항목은 없고, 확인이 필요한 항목이 <b>' + warn.length + '건</b> 있습니다: ' + warn.map((c) => esc(c.title)).join(', ') + '.';
-    else lead = '피난·방화와 구조 절차에서 걸리는 항목이 없습니다. 안내 항목의 기준을 계획에 반영했는지 확인하세요.';
+    else lead = '피난·방화, 구조 절차, 심의 대상에서 걸리는 항목이 없습니다. 안내 항목의 기준을 계획에 반영했는지 확인하세요.';
     const sa = facts.stairAuto, pa = facts.pilotisAuto;
     $('lawAuto').textContent = '모델에서 읽은 값: ' + (sa ? '계단실 ' + sa.cores + '곳(직통계단 ' + sa.direct + '곳)' : '계단을 찾지 못함') + ', ' + (pa ? (pa.open ? '1층이 필로티 형식(기둥 ' + pa.cols + '개, 벽·외장이 위층의 ' + Math.round(pa.ratio * 100) + '%)' : '1층은 필로티가 아님') : '필로티 여부를 가릴 벽 정보가 없음') + '. 위 칸에 값을 넣거나 체크하면 그 값이 우선합니다. 보행거리와 방화구획은 한도만 알려 드리고 모델에서 재지 않습니다.';
     $('lawLead').innerHTML = lead + ' 대지에 딸린 규정은 <a href="#site" data-go="site">대지 분석</a>에서 봅니다.';
@@ -272,8 +280,8 @@
     }
     const laws = LD.LAWS.map((x) => '<li><a href="' + encodeURI(x.u) + '" rel="noopener">' + esc(x.n) + '</a> <span class="sub">' + esc(x.d) + '</span></li>').join('');
     h += '<details class="fold"><summary>읽은 법령과 다루지 않은 범위</summary><div class="fold-body">' +
-      '<h5 class="sub-h">읽은 법령(국가법령정보센터, 2026년 12월 21일 확인)</h5><ul class="srcs">' + laws + '</ul>' +
-      '<p class="cap">이 검토에 넣지 않은 것: 서울 밖 지자체의 조례, 개별 지구단위계획의 지침, 소방시설·장애인 편의·에너지·주택건설기준의 세부 기준, 경관·교통·환경 심의. 판정은 계획 단계의 사전 검토이며 인허가 판단을 대신하지 않습니다.</p></div></details>';
+      '<h5 class="sub-h">읽은 법령(국가법령정보센터, 2026년 12월 21~22일 확인)</h5><ul class="srcs">' + laws + '</ul>' +
+      '<p class="cap">이 검토에 넣지 않은 것: 조례의 별표로 정한 값(대지 안의 공지, 주차장 설치기준, 용도지역별 허용 건축물), 개별 지구단위계획의 지침, 소방시설의 화재안전기준(배치·수량·성능), 편의시설의 세부 치수, 에너지 성능 계산, 환경영향평가·재해영향평가, 지자체 조례로 정한 심의 대상. 소방시설·편의시설·심의 대상은 규모와 용도로만 가렸고, 창이 적은 층(무창층)처럼 모델에서 알 수 없는 조건은 보지 않았습니다. 판정은 계획 단계의 사전 검토이며 인허가 판단을 대신하지 않습니다.</p></div></details>';
     $('lawOut').innerHTML = h;
   }
 
@@ -602,11 +610,23 @@
       recompute(id === 'use' ? 'view' : 'none');
     });
     const onLaw = debounce(() => {
+      const ord0 = S.law.ord;
       document.querySelectorAll('[data-law]').forEach((el) => { S.law[el.dataset.law] = el.type === 'checkbox' ? el.checked : el.value; });
+      if (S.law.ord !== ord0) S.law.ordAuto = false;
       S.law.demo = false;
       lawVis(); save(); recompute('none');
     }, 250);
-    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; save(); } });
+    // 지도에서 주소를 고르면 그 지역의 조례를 건폐율·용적률 기준으로 맞춘다. 사용자가 기준을 직접 고른 뒤에는 건드리지 않는다
+    let ordSeen = '';
+    const autoOrd = (v) => {
+      const k = v ? (v.name || '') + '|' + (v.addr || '') : '';
+      if (!OD || !k || k === ordSeen) return; ordSeen = k;
+      if (!(S.law.ord === 'law' || !S.law.ord || S.law.ordAuto)) return;
+      const R = OD.find((v.addr || '') + ' ' + (v.name || '')); if (!R) return;
+      const val = R.key === '서울특별시/_본청' ? 'seoul' : 'o:' + R.key; if (S.law.ord === val) return;
+      S.law.ord = val; S.law.ordAuto = true; syncLaw(); recompute('none');
+    };
+    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); } });
     for (const id of ['lawForm', 'siteForm']) {
       $(id).addEventListener('input', onLaw);
       $(id).addEventListener('change', onLaw);

@@ -130,7 +130,7 @@
   }
   function pick(r) {
     $('mapResults').hidden = true;
-    io.set({ lat: r.lat, lng: r.lng, name: r.name, zoom: fitZoom(r.lat), style: (st() && st().style) || 'map', ox: 0, oy: 0 });
+    io.set({ lat: r.lat, lng: r.lng, name: r.name, addr: r.addr || '', zoom: fitZoom(r.lat), style: (st() && st().style) || 'map', ox: 0, oy: 0 });
     load(true);
   }
   function act(k) {
@@ -303,7 +303,7 @@
     try {
       const list = await webSearch(q);
       if (!list.length) msg('찾은 곳이 없습니다. 도로명 주소, 지번 주소, 가까운 건물 이름으로 다시 찾아 보세요.', 'err');
-      else { msg(''); showResults(list, (r) => { $('mapResults').hidden = true; io.set(Object.assign({ style: 'map' }, st(), { lat: r.lat, lng: r.lng, name: r.name, zoom: 18, ox: 0, oy: 0 })); map.setView([r.lat, r.lng], 18); webDraw(); }); }
+      else { msg(''); showResults(list, (r) => { $('mapResults').hidden = true; io.set(Object.assign({ style: 'map' }, st(), { lat: r.lat, lng: r.lng, name: r.name, addr: r.addr || '', zoom: 18, ox: 0, oy: 0 })); map.setView([r.lat, r.lng], 18); webDraw(); }); }
     } catch (e) { msg('브이월드 검색에 연결하지 못했습니다. 잠시 뒤에 다시 시도하세요.', 'err'); }
     busy = false;
   }

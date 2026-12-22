@@ -4,12 +4,14 @@
   'use strict';
   const node = typeof module !== 'undefined' && module.exports;
   const LD = node ? require('./lawdata.js') : root.BimLawData;
+  const LX = node ? require('./lawx.js') : root.BimLawX;
+  const OD = node ? require('./orddata.js') : root.BimOrdData;
   const n0 = (x) => Math.round(x).toLocaleString('ko-KR');
   const r1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
   const num = (v) => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : 0; };
   const zoneOf = (id) => LD.ZONES.find((z) => z.id === id) || null;
   const BA = '건축법', BE = '건축법 시행령', FR = '피난·방화 규칙', LU = '국토계획법', LE = '국토계획법 시행령';
-  const DEFAULTS = { zone: '', ord: 'law', siteArea: '', bcr: '', far: '', roadW: '', frontage: '', northDist: '', northRes: true, dup: false, dupBcr: '', dupFar: '', dupH: '', park: '', land: '', stairs: '', travel: '', bUse: 'park', bRoom: '', pentOff: false, gAvg: '', gNorth: '', gRoad: '', zone2: '', zone2Area: '', pilotis: false, sprinkler: true };
+  const DEFAULTS = { zone: '', ord: 'law', siteArea: '', bcr: '', far: '', roadW: '', frontage: '', northDist: '', northRes: true, dup: false, dupBcr: '', dupFar: '', dupH: '', park: '', land: '', stairs: '', travel: '', bUse: 'park', bRoom: '', pentOff: false, gAvg: '', gNorth: '', gRoad: '', zone2: '', zone2Area: '', pilotis: false, sprinkler: true, units: '', pub: false };
 
   // 중요도 — 건축물의 구조기준 등에 관한 규칙 별표 11·12
   function importance(useId, f) {
@@ -29,6 +31,13 @@
     const o = { bcr: Z.bcr, far: Z.far[1], src: '법령 상한(' + LE + ' 제84·85조)', soft: true };
     if (L.ord === 'seoul' && Z.seoul) { o.bcr = Z.seoul[0]; o.far = Z.seoul[1]; o.src = '서울특별시 도시계획 조례 제44·48조'; o.soft = false; }
     else if (L.ord === 'seoul') o.src += ' — 서울에는 없는 용도지역';
+    else if (OD && OD.get(L.ord)) {
+      // 지역 조례: 도시·군계획 조례 본문에서 읽은 값. 법령 상한을 넘는 값은 쓰지 않는다
+      const R = OD.get(L.ord), b = R.b[Z.id], f = R.f[Z.id];
+      if (b != null && f != null) { o.bcr = Math.min(b, Z.bcr); o.far = Math.min(f, Z.far[1]); o.src = R.o + ' ' + R.ba + '·' + R.fa + '(시행 ' + R.e + ')'; o.soft = false; o.reg = R; }
+      else if (R.nv) o.src += ' — ' + R.o + '는 값을 별표로 정해 읽지 못했습니다. 조례 값을 직접 넣으세요';
+      else o.src += ' — ' + R.o + '에는 이 용도지역의 값이 없습니다';
+    }
     else if (L.ord === 'custom') { if (num(L.bcr)) o.bcr = Math.min(num(L.bcr), Z.bcr); if (num(L.far)) o.far = Math.min(num(L.far), Z.far[1]); o.src = '직접 넣은 조례 값'; o.soft = !(num(L.bcr) && num(L.far)); }
     // 두 용도지역에 걸친 대지(국토계획법 제84조①): 건폐율·용적률은 면적으로 가중평균. 가장 작은 부분이 330㎡를 넘으면 부분마다 따로 지켜야 한다
     const Z2 = zoneOf(L.zone2), a2 = num(L.zone2Area), aT = num(L.siteArea);
@@ -102,6 +111,8 @@
       if (note.warn) status = 'warn';
       let why = Z.name + '에서 ' + U.n + '은 ' + (note.lim && st !== 'x' ? { o: '일부 유형만 지을 수 있습니다.', p: '일부 유형만 지을 수 있습니다.', c: '일부 유형만, 그것도 도시계획 조례가 허용할 때 지을 수 있습니다.' }[st] : { o: '법령상 지을 수 있습니다.', p: '법령상 지을 수 있습니다. 다만 지자체가 도시계획 조례로 금지할 수 있는 용도이므로 해당 조례를 확인해야 합니다.', c: '도시계획 조례가 허용할 때만 지을 수 있습니다.', x: '지을 수 없습니다.' }[st]);
       if (note.t) why += ' ' + note.t;
+      if (use.id === 'water') why += ' 하수·폐수 처리시설로 본 판정입니다. 정수장이라면 제1종 근린생활시설에 해당해 허용되는 지역이 더 넓습니다.';
+      if (U.asm) why += ' 이 용도는 건축법 시행령 별표 1의 "' + U.n + '"에 해당하는 것으로 보았습니다.';
       let fix = note.warn ? '저층부에 판매·업무 같은 주거 외 용도를 두는 주상복합으로 계획하고, 해당 조례의 주거 비율 한도를 확인하세요.' : note.lim && st !== 'x' ? '계획한 시설이 이 유형에 드는지 확인하세요. 아니라면 용도나 대지를 바꿔야 합니다.' : st === 'x' ? '용도를 바꾸거나, 이 용도가 허용되는 용도지역의 대지를 찾아야 합니다.' : st === 'c' ? '해당 시·군의 도시계획 조례에서 이 용도를 허용하는지 확인하세요.' : '';
       if (st !== 'x' && note.max && (note.incl ? gfa > note.max : gfa >= note.max)) { status = 'bad'; why += ' 이 계획안의 지상 연면적은 ' + n0(gfa) + '㎡로 한도 ' + n0(note.max) + '㎡를 넘습니다.'; fix = '해당 용도의 바닥면적을 ' + n0(note.max) + '㎡ ' + (note.incl ? '이하로' : '미만으로') + ' 줄여야 합니다.'; }
       if (st !== 'x' && note.road && roadW && roadW < note.road) { status = 'bad'; why += ' 전면도로 너비가 ' + r1(roadW) + ' m로 ' + note.road + ' m에 못 미칩니다.'; }
@@ -163,6 +174,7 @@
         let pct = 0, src = '';
         if (L.ord === 'seoul') { pct = site && site < 300 ? 5 : tot >= 2000 ? 15 : tot >= 1000 ? 10 : 5; src = '서울특별시 건축 조례 제24조'; }
         else if (U.c === 'factory' || U.c === 'warehouse') { pct = tot >= 2000 ? 10 : tot >= 1500 ? 5 : 0; src = BE + ' 제27조②'; }
+        else if (OD && OD.get(L.ord) && OD.get(L.ord).la) { const R = OD.get(L.ord); pct = OD.land(R, tot); src = R.lo + '(시행 ' + R.le + ')'; }
         const need = pct && site ? site * pct / 100 : 0, plan = num(L.land);
         let status = 'info', why = '면적 200㎡ 이상인 대지에는 조례가 정한 기준대로 조경을 해야 합니다.';
         if (pct) why += ' ' + src + '에 따라 대지면적의 ' + pct + '% 이상' + (need ? '(약 ' + n0(need) + '㎡)' : '') + '이 필요합니다.'; else why += ' 비율은 지자체 건축 조례로 정합니다(예: 서울은 연면적 2,000㎡ 이상이면 대지면적의 15%).';
@@ -333,6 +345,9 @@
       if (sys.mat === 'rc' || sys.mat === 'src') add({ id: 'slab', grp: 'struct', title: '공동주택의 층간 바닥 두께', status: ok ? 'ok' : 'bad', value: n0(d.slabT * 1000) + ' mm / ' + n0(need * 1000) + ' mm 이상', why: '공동주택 세대 안의 층간 바닥은 콘크리트 슬래브 두께가 210 mm 이상이어야 합니다. 보와 기둥으로 힘을 전하는 라멘구조는 150 mm 이상입니다. 바닥충격음도 경량·중량 각각 49 dB 이하여야 합니다(라멘구조는 제외). 구조 탭에서 계산한 슬래브 두께는 ' + n0(d.slabT * 1000) + ' mm입니다.', fix: ok ? '' : '슬래브를 ' + n0(need * 1000) + ' mm 이상으로 두껍게 하세요.', law: ['주택건설기준 등에 관한 규정 제14조의2'] });
     }
 
+    // 건축법 밖의 법령(소방시설·편의시설·에너지·심의와 평가·공동주택 기준)
+    if (LX) LX.extra(f, L, d, use, sys, { multi, semi, isSpecial, tall, supertall }, U).forEach(add);
+
     // 종합
     const bad = out.filter((x) => x.status === 'bad').length, warn = out.filter((x) => x.status === 'warn').length;
     const ready = !!(Z && site);
@@ -340,7 +355,7 @@
     return { items: out, verdict, zone: Z, lim, imp, multi, semi, isSpecial, tall, supertall };
   }
 
-  const GROUPS = [['zone', '용도지역과 규모'], ['site', '대지·조경·주차'], ['height', '높이'], ['egress', '피난·방화·승강기'], ['struct', '구조 관련 법규']];
+  const GROUPS = [['zone', '용도지역과 규모'], ['site', '대지·조경·주차'], ['height', '높이'], ['egress', '피난·방화·승강기'], ['struct', '구조 관련 법규']].concat(LX ? LX.GROUPS : []);
   const api = { legal, check, importance, limits, zoneOf, DEFAULTS, GROUPS };
   if (node) module.exports = api;
   else root.BimLaw = api;

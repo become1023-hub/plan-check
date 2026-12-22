@@ -4,11 +4,12 @@
 
 - 서버 없이 브라우저에서만 동작합니다. 올린 모델 파일은 어디로도 전송되지 않습니다.
 - 판정은 계획 단계의 사전 검토이며, 인허가·구조 설계·견적을 대신하지 않습니다.
-- 법규는 국가법령정보센터의 현행 법령(2026년 12월 확인)과 서울특별시 조례를 기준으로 했습니다.
+- 법규는 국가법령정보센터의 현행 법령(2026년 12월 확인)을 기준으로 했습니다. 건축법 밖의 소방시설, 장애인 등 편의시설, 에너지, 각종 심의·평가, 주택건설기준도 규모와 용도로 가려 줍니다.
+- 지역 조례는 공개 저장소 legalize-kr/ordinance-kr(국가법령정보센터 자치법규, 2026년 12월 20일 기준)의 도시·군계획 조례와 건축 조례 본문에서 건폐율·용적률·조경 비율을 읽어 160개 지역에 반영했습니다. 조례의 별표로 정한 값은 아직 넣지 않았습니다.
 
 ## 파일
 
 - `index.html`, `css/app.css` — 화면
-- `js/` — 모델 읽기(`ifc.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `site.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`), 설정(`config.js`)
+- `js/` — 모델 읽기(`ifc.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
 
 빌드 과정이 없습니다. 파일을 고쳐 올리면 그대로 반영됩니다.

@@ -138,14 +138,16 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
       <div class="tab" id="tab-law" hidden>
         <p class="lead" id="lawLead"></p>
         <h3 class="sec">건물 조건</h3>
-        <p class="hint">피난과 방화 규정을 판정하는 데 쓰는 값입니다. 용도지역, 건폐율, 일조처럼 대지에 딸린 규정은 대지 분석 탭에서 봅니다.</p>
+        <p class="hint">피난·방화, 소방시설, 에너지, 심의 대상을 가리는 데 쓰는 값입니다. 용도지역, 건폐율, 일조처럼 대지에 딸린 규정은 대지 분석 탭에서 봅니다.</p>
         <form class="form" id="lawForm" autocomplete="off">
           <label>지하층의 용도<select data-law="bUse" id="l-bUse"><option value="park">주차장·기계실</option><option value="room">판매·근린생활·업무 등 거실</option><option value="hall">공연장·집회장·관람장·전시장</option></select></label>
           <label>지하층에서 거실로 쓰는 비율<span><input type="number" data-law="bRoom" id="l-bRoom" min="5" max="100" step="5" placeholder="70"><span class="u">%</span></span></label>
           <label>계획한 직통계단 수<span><input type="number" data-law="stairs" id="l-stairs" min="0" step="1" placeholder="모델에서 읽음"><span class="u">개</span></span></label>
+          <label>세대수(공동주택)<span><input type="number" data-law="units" id="l-units" min="1" step="1" placeholder="면적으로 어림"><span class="u">세대</span></span></label>
           <div class="checks-inline">
             <label class="chk"><input type="checkbox" data-law="sprinkler" id="l-sprinkler">스프링클러 설치</label>
             <label class="chk"><input type="checkbox" data-law="pilotis" id="l-pilotis">1층이 필로티 형식</label>
+            <label class="chk"><input type="checkbox" data-law="pub" id="l-pub">공공이 짓는 건축물</label>
           </div>
         </form>
         <p class="hint" id="lawAuto"></p>
@@ -181,6 +183,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <form class="form" id="siteForm" autocomplete="off">
           <label>용도지역<select data-law="zone" id="l-zone"></select></label>
           <label>건폐율·용적률 기준<select data-law="ord" id="l-ord"><option value="law">법령 상한(조례 미반영)</option><option value="seoul">서울특별시 조례</option><option value="custom">조례 값 직접 입력</option></select></label>
+          <p class="hint form-note" id="ordNote" hidden></p>
           <label class="l-custom">조례 건폐율<span><input type="number" data-law="bcr" id="l-bcr" min="0" step="1"><span class="u">%</span></span></label>
           <label class="l-custom">조례 용적률<span><input type="number" data-law="far" id="l-far" min="0" step="1"><span class="u">%</span></span></label>
           <label>대지 경계<select data-law="siteMode" id="l-siteMode"><option value="auto">모델 파일에서 읽기</option><option value="rect">치수로 입력(직사각형)</option></select></label>
@@ -267,6 +270,8 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <script src="js/config.js"></script>
 <script src="js/data.js"></script>
 <script src="js/lawdata.js"></script>
+<script src="js/orddata.js"></script>
+<script src="js/lawx.js"></script>
 <script src="js/law.js"></script>
 <script src="js/site.js"></script>
 <script src="js/model.js"></script>
