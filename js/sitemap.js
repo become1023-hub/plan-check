@@ -81,7 +81,7 @@
     const path = (poly) => 'M' + poly.map((p) => X(p) + ' ' + Y(p)).join('L') + 'Z';
     let o = '<path d="' + path(geo.poly) + '" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round" opacity=".9"/>';
     o += '<path id="mapSite" d="' + path(geo.poly) + '" fill="rgba(31,85,214,.10)" stroke="#16202e" stroke-width="2" stroke-linejoin="round"/>';
-    o += '<path d="' + path(geo.bld) + '" fill="rgba(31,85,214,.45)" stroke="#123a9c" stroke-width="1.2" pointer-events="none"/>';
+    for (const P of (geo.bldPolys || [geo.bld])) o += '<path d="' + path(P) + '" fill="rgba(31,85,214,.35)" stroke="#123a9c" stroke-width="1.2" pointer-events="none"/>';
     for (const e of geo.E) if (e.t !== 'lot') o += '<line x1="' + X(e.a) + '" y1="' + Y(e.a) + '" x2="' + X(e.b) + '" y2="' + Y(e.b) + '" stroke="' + (e.t === 'road' ? '#d97706' : '#2f9e56') + '" stroke-width="4" stroke-linecap="round" pointer-events="none"/>';
     svg.innerHTML = o;
   }
@@ -250,7 +250,7 @@
     shapes = L.layerGroup();
     L.polygon(geo.poly.map(toLL), { color: '#ffffff', weight: 6, opacity: 0.9, fill: false, interactive: false }).addTo(shapes);
     const site = L.polygon(geo.poly.map(toLL), { color: '#16202e', weight: 2.5, fillColor: '#1f55d6', fillOpacity: 0.08, className: 'map-site' }).addTo(shapes);
-    L.polygon(geo.bld.map(toLL), { color: '#123a9c', weight: 1.5, fillColor: '#1f55d6', fillOpacity: 0.45, interactive: false }).addTo(shapes);
+    for (const P of (geo.bldPolys || [geo.bld])) L.polygon(P.map(toLL), { color: '#123a9c', weight: 1.5, fillColor: '#1f55d6', fillOpacity: 0.35, interactive: false }).addTo(shapes);
     for (const e of geo.E) if (e.t !== 'lot') L.polyline([toLL(e.a), toLL(e.b)], { color: e.t === 'road' ? '#d97706' : '#2f9e56', weight: 5, interactive: false }).addTo(shapes);
     // 대지를 끌어서 옮기기
     site.on('mousedown', (ev) => {

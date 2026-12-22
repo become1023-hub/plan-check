@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>건축계획안 시공 검토</title>
-<meta name="claude:search" content="건축학과 학생이 완성한 건축계획안의 3D 모델(Rhino 3DM, SketchUp SKP, Revit에서 내보낸 IFC)을 올리면 건축 법규, 대지 조건(건폐율·용적률·건축선·일조), 구조 가능성, 시공성과 공정, 공사비 구성, 절감 대안, 위험을 개략 검토해 주는 도구입니다. 왼쪽에 3D 보기와 공정 재생, 오른쪽에 판정 카드와 그래프가 있는 도면 표제란 풍의 화면입니다. BIM 4D·5D 시공 시뮬레이터, 건축 구조·공사비 검토기라고도 부를 수 있습니다.">
+<meta name="claude:search" content="건축학과 학생이 완성한 건축계획안의 3D 모델(Rhino 3DM, SketchUp SKP, Revit RVT, AutoCAD DWG, IFC)을 올리면 건축 법규, 대지 조건(건폐율·용적률·건축선·일조), 구조 가능성, 시공성과 공정, 공사비 구성, 절감 대안, 위험을 개략 검토해 주는 도구입니다. 왼쪽에 3D 보기와 공정 재생, 오른쪽에 판정 카드와 그래프가 있는 도면 표제란 풍의 화면입니다. BIM 4D·5D 시공 시뮬레이터, 건축 구조·공사비 검토기라고도 부를 수 있습니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@600;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -84,7 +84,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <div class="drop" id="dropZone">
           <div>
             <h2>계획안 모델 올리기</h2>
-            <p>Rhino(.3dm)와 SketchUp(.skp) 파일을 그대로 읽습니다. Revit은 IFC로 내보낸 파일을 읽습니다. 파일은 이 브라우저 안에서만 처리되고 어디에도 전송되지 않습니다.</p>
+            <p>Rhino(.3dm), SketchUp(.skp), Revit(.rvt), AutoCAD(.dwg) 파일을 그대로 읽습니다. Revit에서 내보낸 IFC(.ifc)도 읽습니다. 파일은 이 브라우저 안에서만 처리되고 어디에도 전송되지 않습니다.</p>
           </div>
           <div class="drop-actions">
             <button type="button" class="btn btn-primary" id="btnOpen2">파일 고르기</button>
@@ -98,11 +98,12 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
             <tbody>
               <tr><th>Rhino</th><td><b>.3dm을 그대로</b> 올리세요. 음영(Shaded) 뷰로 본 뒤 저장해야 메시가 함께 저장됩니다. 레이어 이름에 기둥·보·슬래브·벽·외장·대지 같은 낱말이 있으면 자동으로 분류합니다.</td></tr>
               <tr><th>SketchUp</th><td><b>.skp를 그대로</b> 올리세요. 부재를 그룹이나 컴포넌트로 묶고, 그 이름이나 태그에 기둥·보·슬래브·벽 같은 낱말을 넣어 두면 부재별로 인식합니다. 꺼 둔 태그는 읽지 않습니다.</td></tr>
-              <tr><th>Revit</th><td>.rvt를 직접 읽는 기능은 준비 중입니다. 그때까지는 <b>파일 &gt; 내보내기 &gt; IFC</b>로 저장한 .ifc를 올리세요. 벽·기둥·보·슬래브 구분과 층 정보가 그대로 넘어옵니다.</td></tr>
-              <tr><th>AutoCAD</th><td>.dwg를 직접 읽는 기능은 준비 중입니다. 그때까지는 Rhino에서 열어 .3dm으로 저장해 올리세요.</td></tr>
+              <tr><th>Revit</th><td>.rvt 파일을 그대로 올리세요(시험 단계). 기둥·보·벽·바닥과 층 이름이 넘어오지만 부재가 단순한 상자 모양으로 읽힙니다. 형상이 이상하면 <b>파일 &gt; 내보내기 &gt; IFC</b>로 저장한 .ifc를 올리세요.</td></tr>
+              <tr><th>AutoCAD</th><td>.dwg 파일을 그대로 올리세요. 3D 솔리드, 메시, 3D 면, 두께를 준 선·폴리선을 읽고 도면층 이름으로 부재를 구분합니다. 2차원 평면 도면은 입체가 아니어서 읽지 못합니다. AutoCAD 2018 형식 이하로 저장하세요.</td></tr>
               <tr><th>공통</th><td>검토할 건물만 남기고 주변 건물·지형·나무·가구는 숨기거나 지운 뒤 저장하세요. 매스만 있는 모델도 읽지만, 기둥과 슬래브가 있어야 스팬·전이·캔틸레버를 판정할 수 있습니다.</td></tr>
             </tbody>
           </table>
+          <p class="cap">파일 읽기에 쓰는 공개 소프트웨어: rhino3dm(MIT), openskp(MIT), rvt-rs(Apache-2.0), LibreDWG(GPL-3.0). Revit·AutoCAD 읽기 모듈은 그 파일을 처음 올릴 때만 내려받습니다.</p>
         </details>
 
         <div id="unitBox"></div>
@@ -282,6 +283,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <script src="js/mech.js"></script>
 <script src="js/analysis.js"></script>
 <script src="js/ifc.js"></script>
+<script src="js/dwg.js"></script>
 <script src="js/loaders.js"></script>
 <script src="js/viewer.js"></script>
 <script src="js/charts.js"></script>

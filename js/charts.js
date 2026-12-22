@@ -345,8 +345,8 @@
     for (const c of g.cuts) o += '<path d="' + path(c.tri) + '" fill="url(#hatchCut)" stroke="var(--bad-mark)" stroke-width="1"/>';
     for (const e of g.E) if (e.widen > 0) { const a = [e.a[0] - e.ox * e.widen, e.a[1] - e.oy * e.widen], b = [e.b[0] - e.ox * e.widen, e.b[1] - e.oy * e.widen]; o += '<line x1="' + X(a) + '" y1="' + Y(a) + '" x2="' + X(b) + '" y2="' + Y(b) + '" stroke="var(--bad-mark)" stroke-width="1.4" stroke-dasharray="2 3"/>'; }
     // 건물: 지상 전체 윤곽(돌출 포함)과 1층 윤곽
-    o += '<path d="' + path(g.bld) + '" fill="var(--ink-2)" fill-opacity=".16" stroke="var(--ink-2)" stroke-width="1" stroke-dasharray="3 2"/>';
-    if (g.floors.length) o += '<path d="' + path(g.floors[0].hull) + '" fill="var(--ink-2)" fill-opacity=".42" stroke="var(--ink)" stroke-width="1.2"/>';
+    for (const P of (g.bldPolys || [g.bld])) o += '<path d="' + path(P) + '" fill="var(--ink-2)" fill-opacity=".16" stroke="var(--ink-2)" stroke-width="1" stroke-dasharray="3 2"/>';
+    if (g.floors.length) for (const P of (g.floors[0].polys || [g.floors[0].hull])) o += '<path d="' + path(P) + '" fill="var(--ink-2)" fill-opacity=".42" stroke="var(--ink)" stroke-width="1.2"/>';
     // 변 번호와 종류
     for (const e of g.E) {
       const mx = (e.a[0] + e.b[0]) / 2, my = (e.a[1] + e.b[1]) / 2, bad = e.margin < -0.05;

@@ -7,13 +7,11 @@
   const RHINO_PKG = CDN + 'rhino3dm@8.4.0/';
 
   // 받는 형식: Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC(.ifc). .rvt와 .dwg는 아래 안내를 보여 준다
-  const FORMATS = { '3dm': 'Rhino 3DM', skp: 'SketchUp SKP', ifc: 'IFC(Revit 내보내기)' };
+  const FORMATS = { '3dm': 'Rhino 3DM', skp: 'SketchUp SKP', rvt: 'Revit RVT', dwg: 'AutoCAD DWG', ifc: 'IFC(Revit 내보내기)' };
   // 아직 직접 읽지 못하는 형식과 그때 할 일
   const EXPORT_GUIDE = {
-    rvt: { app: 'Revit', steps: ['Revit 파일(.rvt)을 브라우저에서 직접 읽는 기능은 준비 중입니다. 그때까지는 IFC로 내보내 올려 주세요.', 'Revit에서 3D 뷰를 엽니다.', '파일 > 내보내기 > IFC를 고릅니다.', 'IFC2x3 Coordination View 2.0(기본값)으로 저장합니다.', '저장한 .ifc 파일을 여기에 올립니다.'] },
     rfa: { app: 'Revit 패밀리', steps: ['패밀리 파일은 건물 모델이 아닙니다. 프로젝트(.rvt)를 열어 파일 > 내보내기 > IFC로 저장한 뒤 올려 주세요.'] },
-    dwg: { app: 'AutoCAD', steps: ['AutoCAD 파일(.dwg)을 직접 읽는 기능은 준비 중입니다.', '그때까지는 Rhino에서 DWG를 열어 .3dm으로 저장하거나, SketchUp으로 가져와 .skp로 저장해 올려 주세요.'] },
-    dxf: { app: 'DXF', steps: ['DXF 대신 Rhino(.3dm)나 SketchUp(.skp) 파일로 저장해 올려 주세요.'] },
+    dxf: { app: 'DXF', steps: ['DXF 대신 AutoCAD 파일(.dwg)을 그대로 올려 주세요.'] },
     obj: { app: 'OBJ', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
     dae: { app: 'COLLADA', steps: ['SketchUp 파일은 이제 .skp를 그대로 읽습니다. 내보내지 말고 .skp를 올려 주세요.'] },
     glb: { app: 'glTF', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
@@ -194,6 +192,17 @@
     return rhinoPromise;
   }
   const RHINO_UNITS = { 1: 1e-6, 2: 0.001, 3: 0.01, 4: 1, 5: 1000, 6: 2.54e-8, 7: 2.54e-5, 8: 0.0254, 9: 0.3048, 10: 1609.344 };
+  // Revit·AutoCAD 읽기 모듈은 그 형식의 파일을 처음 올릴 때만 불러온다
+  let rvtPromise = null, dwgPromise = null;
+  const DWG_PKG = 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.9.16/';
+  function getRvt() {
+    if (!rvtPromise) rvtPromise = import(new URL('js/vendor/rvt/rvt.js', document.baseURI).href).then((m) => m.default({ module_or_path: new URL('js/vendor/rvt/rvt_bg.wasm', document.baseURI) }).then(() => m));
+    return rvtPromise.catch((e) => { rvtPromise = null; throw e; });
+  }
+  function getDwg() {
+    if (!dwgPromise) dwgPromise = import(DWG_PKG + 'dist/libredwg-web.js').then((m) => m.LibreDwg.create(DWG_PKG + 'wasm').then((lib) => ({ lib, T: m.Dwg_File_Type })));
+    return dwgPromise.catch((e) => { dwgPromise = null; throw e; });
+  }
   function read3dm(rhino, bytes) {
     const doc = rhino.File3dm.fromByteArray(bytes);
     if (!doc) throw new Error('3DM 파일을 열 수 없습니다. Rhino에서 다시 저장해 보세요.');
@@ -413,7 +422,7 @@
     const ext = extOf(file.name);
     const tick = async (p, msg) => { if (onProgress) onProgress(p, msg); await new Promise((r) => setTimeout(r, 0)); };
     if (EXPORT_GUIDE[ext]) { const e = new Error('guide'); e.guide = EXPORT_GUIDE[ext]; e.ext = ext; throw e; }
-    if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 받지 않습니다. Rhino(.3dm), SketchUp(.skp), 또는 Revit에서 내보낸 IFC(.ifc) 파일을 올려 주세요.');
+    if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 받지 않습니다. Rhino(.3dm), SketchUp(.skp), Revit(.rvt), AutoCAD(.dwg) 파일이나 IFC(.ifc)를 올려 주세요.');
     const model = { name: file.name, format: FORMATS[ext], ext, objects: [], storeys: null, warnings: [], materialHint: null, unitScale: 1, up: 'y', unitKnown: true };
     await tick(0.02, '파일 읽는 중');
     if (ext === 'ifc') {
@@ -434,6 +443,47 @@
       const r = read3dm(rhino, new Uint8Array(await file.arrayBuffer()));
       model.objects = r.objects; model.warnings = r.warnings;
       model.unitScale = 1; scaleBy(model, r.scale); setUp(model, 'z');
+    } else if (ext === 'rvt') {
+      // Revit 파일: rvt-rs(Apache-2.0)를 웹어셈블리로 빌드한 모듈이 IFC 글자로 바꾸고, 그것을 이 도구의 IFC 읽기로 읽는다
+      if (file.size > 200e6) throw new Error('Revit 파일이 200 MB를 넘습니다. Revit에서 파일 > 내보내기 > IFC로 저장한 .ifc를 올려 주세요.');
+      await tick(0.08, 'Revit 읽기 모듈 준비(처음 한 번, 약 12 MB)');
+      let R;
+      try { R = await getRvt(); } catch (e) { throw new Error('Revit 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.'); }
+      await tick(0.3, 'Revit 파일 해석(파일이 크면 수십 초 걸립니다)');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let step = null, ver = '';
+      try { const md = R.fileMetadata(bytes); ver = md && md.revit_version ? String(md.revit_version) : ''; } catch (e) { /* 버전을 몰라도 계속 */ }
+      for (const mode of ['geometry', 'scaffold']) { try { const r = R.openRvtBytesWithDiagnosticsMode(bytes, mode); step = R.modelToIfcStep(r.model); if (step) break; } catch (e) { step = null; } }
+      const hint = ' Revit에서 파일 > 내보내기 > IFC로 저장한 .ifc를 올리면 읽을 수 있습니다.';
+      if (!step) throw new Error('이 Revit 파일' + (ver ? '(Revit ' + ver + ')' : '') + '에서 부재를 읽지 못했습니다.' + hint);
+      await tick(0.6, '형상 변환');
+      const r = await root.IfcLite.parseIFC(step, { triangulate: tri2d, tick });
+      if (!r.objects.length) throw new Error('이 Revit 파일' + (ver ? '(Revit ' + ver + ')' : '') + '에서 형상이 있는 부재를 찾지 못했습니다.' + hint);
+      model.objects = r.objects; model.storeys = r.storeys;
+      // 재료 추정: 파일에 든 재료 목록 전체가 아니라 기둥·보·벽·바닥의 유형 이름으로 센다
+      const mh = { concrete: 0, steel: 0, timber: 0 };
+      for (const o of r.objects) { if (!/^(column|beam|wall|slab)$/.test(o.cat || '')) continue; const nm = String(o.name || '').toLowerCase(); if (/concrete|콘크리트|철근|rc\b/.test(nm)) mh.concrete++; else if (/steel|강재|철골|h형강|강관/.test(nm)) mh.steel++; else if (/wood|timber|목재|glulam|clt|집성/.test(nm)) mh.timber++; }
+      model.materialHint = mh.concrete + mh.steel + mh.timber ? mh : null;
+      model.format = 'Revit RVT' + (ver ? ' ' + ver : '');
+      model.warnings = ['Revit 파일을 직접 읽는 기능은 시험 단계입니다. 부재는 위치와 크기를 맞춘 단순한 형태(상자·돌출)로 읽히고, 경사진 벽·곡면·개구부는 정확하지 않을 수 있습니다. 결과가 이상하면 IFC로 내보내 올려 주세요.'].concat(r.warnings || []);
+      if (r.projectName) model.project = r.projectName;
+      if (r.north) model.north = r.north;
+    } else if (ext === 'dwg') {
+      // AutoCAD 파일: LibreDWG(GPL-3.0)가 파일을 읽고, dwg.js가 3차원 개체를 메시로 바꾼다
+      await tick(0.08, 'AutoCAD 읽기 모듈 준비(처음 한 번, 약 8 MB)');
+      let D;
+      try { D = await getDwg(); } catch (e) { throw new Error('AutoCAD 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.'); }
+      await tick(0.3, 'DWG 읽는 중');
+      let db = null;
+      try { const h = D.lib.dwg_read_data(await file.arrayBuffer(), D.T.DWG); if (h) { db = D.lib.convert(h); D.lib.dwg_free(h); } } catch (e) { db = null; }
+      if (!db) throw new Error('DWG 파일을 읽지 못했습니다. AutoCAD에서 2018 형식 이하로 다시 저장해 올려 보세요.');
+      await tick(0.6, 'DWG 형상 변환');
+      const r = root.BimDwg.convert(db, tri2d);
+      let objs = r.objects.slice();
+      for (const s of r.soup) { const parts = s.pos.length / 9 <= 400000 ? splitComponents(s.pos) : null; if (parts && parts.length > 1 && parts.length <= 4000) parts.forEach((q, i) => objs.push({ name: s.name + ' #' + (i + 1), layer: s.layer, cat: null, pos: q })); else objs.push(s); }
+      if (!objs.length) throw new Error('이 DWG에는 입체 형상이 없습니다. 3D 솔리드나 메시, 두께를 준 개체가 있어야 합니다. 2차원 평면 도면은 읽지 못합니다.' + (r.stats.flat ? ' (2차원 개체만 ' + r.stats.flat + '개 있었습니다.)' : ''));
+      model.objects = objs; model.warnings = r.warnings;
+      model.unitScale = 1; scaleBy(model, r.scale); setUp(model, 'z'); model.unitKnown = r.unitKnown;
     } else if (ext === 'skp') {
       await tick(0.1, 'SketchUp 읽기 모듈 준비');
       if (!root.OpenSkp) await loadScript('js/vendor/openskp.js');

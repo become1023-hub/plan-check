@@ -182,10 +182,102 @@
     model._siteKey = key; model._site = out;
     return out;
   }
-  // 지상 각 층의 평면 윤곽(볼록 껍질). 층마다 세 높이에서 요소를 수평으로 잘라 얻는다.
+
+  // 두 선분 사이의 가장 짧은 거리(만나면 0)
+  function segSegDist(a, b, c, d) {
+    const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+    return Math.min(segDist(a, c, d), segDist(b, c, d), segDist(c, a, b), segDist(d, a, b));
+  }
+  // 다각형(들)과 선분 사이의 가장 짧은 거리
+  function polysSegDist(polys, a, b) {
+    let m = Infinity;
+    for (const P of polys) for (let i = 0, n = P.length; i < n; i++) { const d = segSegDist(P[i], P[(i + 1) % n], a, b); if (d < m) m = d; }
+    return m;
+  }
+  // 다각형 변 위에 step 간격으로 찍은 점(꼭짓점 포함)
+  function samplePoly(P, step) {
+    const out = [];
+    for (let i = 0, n = P.length; i < n; i++) { const a = P[i], b = P[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(1, Math.ceil(l / step)); for (let j = 0; j < k; j++) out.push([a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k]); }
+    return out;
+  }
+  // 수평 단면의 선분들(점 2개씩)로 실제 평면 윤곽을 만든다. 오목한 곳을 그대로 살린다.
+  // 방법: 격자에 선분을 그리고(문 같은 좁은 틈은 메운 뒤) 바깥에서부터 채워 나가, 닿지 않는 칸을 건물로 본다. 그 테두리를 따라 다각형을 만든다.
+  function rasterOutline(pts, hl) {
+    if (!pts || pts.length < 6 || !hl || hl.length < 3) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of hl) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+    const W = x1 - x0, H = y1 - y0; if (!(W > 0.5 && H > 0.5)) return null;
+    let cell = Math.min(0.5, Math.max(0.1, Math.max(W, H) / 320));
+    const k = Math.max(1, Math.round(0.6 / cell)), pad = k + 2;
+    const nx = Math.ceil(W / cell) + 2 * pad + 1, ny = Math.ceil(H / cell) + 2 * pad + 1, N = nx * ny;
+    if (N > 600000) return null;
+    const wall = new Uint8Array(N), gx = (x) => (x - x0) / cell + pad, gy = (y) => (y - y0) / cell + pad;
+    for (let i = 0; i + 1 < pts.length; i += 2) {
+      const a = pts[i], b = pts[i + 1], ax = gx(a[0]), ay = gy(a[1]), bx = gx(b[0]), by = gy(b[1]);
+      if (!(ax === ax && ay === ay && bx === bx && by === by)) continue;
+      const n = Math.max(1, Math.ceil(Math.max(Math.abs(bx - ax), Math.abs(by - ay)) * 2));
+      for (let s = 0; s <= n; s++) { const cx = Math.floor(ax + (bx - ax) * s / n), cy = Math.floor(ay + (by - ay) * s / n); if (cx >= 0 && cy >= 0 && cx < nx && cy < ny) wall[cy * nx + cx] = 1; }
+    }
+    // 가로·세로로 k칸씩 넓히기(좁은 틈 메우기) / 줄이기
+    const grow = (src, r, val) => {
+      const tmp = new Uint8Array(N), out = new Uint8Array(N);
+      for (let y = 0; y < ny; y++) { let run = -1e9; const o = y * nx; for (let x = 0; x < nx; x++) { if (src[o + x] === val) run = x; if (x - run <= r) tmp[o + x] = 1; } run = 1e9; for (let x = nx - 1; x >= 0; x--) { if (src[o + x] === val) run = x; if (run - x <= r) tmp[o + x] = 1; } }
+      for (let x = 0; x < nx; x++) { let run = -1e9; for (let y = 0; y < ny; y++) { if (tmp[y * nx + x]) run = y; if (y - run <= r) out[y * nx + x] = 1; } run = 1e9; for (let y = ny - 1; y >= 0; y--) { if (tmp[y * nx + x]) run = y; if (run - y <= r) out[y * nx + x] = 1; } }
+      return out;
+    };
+    const thick = grow(wall, k, 1);
+    // 바깥 채우기
+    const outside = new Uint8Array(N), stack = new Int32Array(N); let sp = 0;
+    const push = (i) => { if (!outside[i] && !thick[i]) { outside[i] = 1; stack[sp++] = i; } };
+    for (let x = 0; x < nx; x++) { push(x); push((ny - 1) * nx + x); }
+    for (let y = 0; y < ny; y++) { push(y * nx); push(y * nx + nx - 1); }
+    while (sp) { const i = stack[--sp], x = i % nx; if (x > 0) push(i - 1); if (x < nx - 1) push(i + 1); if (i >= nx) push(i - nx); if (i < N - nx) push(i + nx); }
+    // 건물 = 바깥이 아닌 칸. 넓힌 만큼 다시 줄인다(바깥을 k칸 넓히는 것과 같다). 원래 선분이 있던 칸은 남긴다
+    const outGrown = grow(outside, k, 1), solid = new Uint8Array(N); let cnt = 0;
+    for (let i = 0; i < N; i++) if (!outGrown[i] || wall[i]) { solid[i] = 1; cnt++; }
+    if (!cnt) return null;
+    // 테두리 따라가기: 건물 칸을 왼쪽에 두고 도는 변을 모아 고리로 잇는다
+    const S = (x, y) => (x >= 0 && y >= 0 && x < nx && y < ny ? solid[y * nx + x] : 0), VX = nx + 1, key = (x, y) => y * VX + x, next = new Map();
+    const addE = (x0_, y0_, x1_, y1_) => { const a = key(x0_, y0_); let L = next.get(a); if (!L) { L = []; next.set(a, L); } L.push(key(x1_, y1_)); };
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+      if (!solid[y * nx + x]) continue;
+      if (!S(x, y - 1)) addE(x, y, x + 1, y); if (!S(x + 1, y)) addE(x + 1, y, x + 1, y + 1); if (!S(x, y + 1)) addE(x + 1, y + 1, x, y + 1); if (!S(x - 1, y)) addE(x, y + 1, x, y);
+    }
+    const polys = [];
+    for (const [start, L0] of next) {
+      while (L0.length) {
+        const loop = []; let cur = start, prev = -1, guard = 0;
+        for (;;) {
+          const L = next.get(cur); if (!L || !L.length || guard++ > 4 * N) break;
+          let pick = 0;
+          if (L.length > 1 && prev >= 0) { const dx = cur % VX - prev % VX, dy = Math.floor(cur / VX) - Math.floor(prev / VX); let best = -2; for (let i = 0; i < L.length; i++) { const ex = L[i] % VX - cur % VX, ey = Math.floor(L[i] / VX) - Math.floor(cur / VX), turn = dx * ey - dy * ex; if (turn > best) { best = turn; pick = i; } } }
+          const nxt = L.splice(pick, 1)[0]; loop.push(cur); prev = cur; cur = nxt; if (cur === start) break;
+        }
+        if (loop.length < 4) continue;
+        // 한 줄로 이어지는 점을 지우고 실제 좌표로
+        const P = []; for (let i = 0; i < loop.length; i++) { const a = loop[(i + loop.length - 1) % loop.length], b = loop[i], c = loop[(i + 1) % loop.length]; const ax = a % VX, ay = Math.floor(a / VX), bx = b % VX, by = Math.floor(b / VX), cx = c % VX, cy = Math.floor(c / VX); if ((bx - ax) * (cy - by) - (by - ay) * (cx - bx) !== 0) P.push([x0 + (bx - pad) * cell, y0 + (by - pad) * cell]); }
+        if (P.length >= 3 && area2(P) > 0) polys.push(P);
+      }
+    }
+    if (!polys.length) return null;
+    // 계단 모양 테두리를 정리한다(칸 크기 정도의 오차 안에서)
+    // 꼭짓점을 가까운 단면 선분의 끝점(실제 모서리)으로 당긴다. 격자 때문에 반 칸쯤 바깥으로 부푼 것이 바로잡힌다
+    const hash = new Map();
+    for (const q of pts) { if (!(q[0] === q[0] && q[1] === q[1])) continue; const hk = Math.floor(q[0] / cell) + ':' + Math.floor(q[1] / cell); let L = hash.get(hk); if (!L) { L = []; hash.set(hk, L); } if (L.length < 12) L.push(q); }
+    const snap = (v) => { let best = null, bd = cell * cell * 2.6; const cx = Math.floor(v[0] / cell), cy = Math.floor(v[1] / cell); for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) { const L = hash.get((cx + dx) + ':' + (cy + dy)); if (!L) continue; for (const q of L) { const d = (q[0] - v[0]) * (q[0] - v[0]) + (q[1] - v[1]) * (q[1] - v[1]); if (d < bd) { bd = d; best = q; } } } return best ? [best[0], best[1]] : v; };
+    const tidy = (P) => { const o = []; for (const v of P) { const q = snap(v), l = o[o.length - 1]; if (!l || Math.abs(l[0] - q[0]) + Math.abs(l[1] - q[1]) > 1e-6) o.push(q); } if (o.length > 1 && Math.abs(o[0][0] - o[o.length - 1][0]) + Math.abs(o[0][1] - o[o.length - 1][1]) <= 1e-6) o.pop(); return o; };
+    let out = polys.map((P) => { const s = simplify(P, cell * 1.05); const t = tidy(s.length >= 3 ? s : P); return t.length >= 3 ? simplify(t, 0.02) : null; }).filter((P) => P && P.length >= 3).map((P) => ({ P, a: Math.abs(area2(P)) })).sort((p, q) => q.a - p.a);
+    if (!out.length) return null;
+    out = out.filter((p) => p.a >= Math.max(1, out[0].a * 0.02)).slice(0, 12);
+    let area = 0; for (const p of out) area += p.a;
+    return { polys: out.map((p) => p.P), area, cell };
+  }
+  // 지상 각 층의 평면 윤곽. 층마다 세 높이에서 요소를 수평으로 잘라 얻는다. polys는 실제 윤곽(오목한 곳 포함), hull은 그 볼록 껍질.
   function outlines(model, floors, gl) {
     const fl = floors.filter((x) => !x.below);
-    const key = fl.map((x) => x.y0.toFixed(2) + '-' + x.y1.toFixed(2)).join('|') + '#' + model.objects.reduce((a, o) => a + (skipCat(o.c) ? 0 : 1), 0);
+    const key = 'v2|' + fl.map((x) => x.y0.toFixed(2) + '-' + x.y1.toFixed(2)).join('|') + '#' + model.objects.reduce((a, o) => a + (skipCat(o.c) ? 0 : 1), 0);
     if (model._planKey === key) return model._plan;
     const planes = [], buf = fl.map(() => []);
     fl.forEach((x, i) => { const h = x.y1 - x.y0; planes.push([x.y0 + Math.min(0.3, h * 0.15), i], [(x.y0 + x.y1) / 2, i], [x.y1 - 0.05, i]); });
@@ -208,7 +300,13 @@
     let all = [];
     fl.forEach((x, i) => {
       const h = hull(buf[i]);
-      if (h.length >= 3) { out.floors.push({ name: x.name || (i + 1) + 'F', top: x.y1 - gl, bot: x.y0 - gl, hull: h }); all = all.concat(h); }
+      if (h.length >= 3) {
+        // 실제 윤곽을 만들지 못했거나(틈이 커서 안쪽이 채워지지 않음) 볼록 껍질의 35%에 못 미치면 볼록 껍질을 쓴다
+        const ha = Math.abs(area2(h)); let r = null; try { r = rasterOutline(buf[i], h); } catch (e) { r = null; }
+        const good = r && r.area >= ha * 0.35;
+        out.floors.push({ name: x.name || (i + 1) + 'F', top: x.y1 - gl, bot: x.y0 - gl, hull: h, polys: good ? r.polys : [h], area: good ? Math.min(r.area, ha) : ha, approx: !good });
+        all = all.concat(h);
+      }
     });
     out.all = hull(all);
     model._planKey = key; model._plan = out;
@@ -242,7 +340,12 @@
     const T = (p) => [p[0] * ct - p[1] * st, p[0] * st + p[1] * ct];
     const inv = (p) => { const e = p[0] * ct + p[1] * st, n = -p[0] * st + p[1] * ct; return [e, -n]; }; // → 모델 (x, z)
     const bld = plan.all.map(T);
-    const floors = plan.floors.map((x) => ({ name: x.name, top: x.top, bot: x.bot, hull: x.hull.map(T) }));
+    const floors = plan.floors.map((x) => ({ name: x.name, top: x.top, bot: x.bot, hull: x.hull.map(T), polys: (x.polys || [x.hull]).map((P) => P.map(T)), area: x.area, approx: !!x.approx }));
+    // 판정에 쓰는 건물 윤곽: 모든 층의 실제 윤곽(같은 모양의 층은 한 번만)
+    const bldPolys = [], seenP = {};
+    for (const x of floors) for (const P of x.polys) { const k = P.length + '|' + P.slice(0, 6).map((p) => Math.round(p[0] * 10) + ',' + Math.round(p[1] * 10)).join(';') + '|' + Math.round(Math.abs(area2(P))); if (!seenP[k]) { seenP[k] = 1; bldPolys.push(P); } }
+    const bldPts = []; for (const P of bldPolys) for (const p of P) bldPts.push(p);
+    const approxPlan = floors.some((x) => x.approx);
     // 대지 다각형
     let poly = null, src = '';
     const raw = f.siteRaw;
@@ -260,7 +363,7 @@
       poly = [P(cu - hw, cv - hd), P(cu + hw, cv - hd), P(cu + hw, cv + hd), P(cu - hw, cv + hd)];
       src = 'rect';
     }
-    if (!poly) return { ok: false, why: raw ? 'rect' : 'nosite', bld, floors, th };
+    if (!poly) return { ok: false, why: raw ? 'rect' : 'nosite', bld, bldPolys, floors, th };
     if (area2(poly) > 0) poly = poly.slice().reverse();
     const n = poly.length;
     // 변: 바깥 법선의 방위, 번호는 북쪽 변부터 시계 방향
@@ -295,7 +398,7 @@
       e.sb = e.t === 'road' ? (sbRoad != null ? sbRoad : sf.road) : (sbLot != null ? sbLot : sf.lot);
       e.firm = e.t === 'road' ? sbRoad != null || sf.firm : sbLot != null || sf.firm;
       e.req = e.widen + e.sb;
-      let dm = Infinity; for (const p of bld) dm = Math.min(dm, segDist(p, e.a, e.b));
+      const dm = polysSegDist(bldPolys, e.a, e.b);
       e.dmin = dm; e.margin = dm - e.req;
     }
     // 도로 모퉁이(가각전제)
@@ -310,11 +413,11 @@
       const V = e1.a, p0 = [V[0] + v0[0] / e0.len * c, V[1] + v0[1] / e0.len * c], p1 = [V[0] + v1[0] / e1.len * c, V[1] + v1[1] / e1.len * c];
       const ar = 0.5 * c * c * Math.sin(deg * Math.PI / 180);
       const tri = [V, p0, p1];
-      cuts.push({ v: V, p0, p1, c, deg, area: ar, tri, hit: bld.some((p) => inside(p, tri)), e0: e0.no, e1: e1.no });
+      cuts.push({ v: V, p0, p1, c, deg, area: ar, tri, hit: bldPts.some((p) => inside(p, tri)) || polysSegDist(bldPolys, p0, p1) === 0, e0: e0.no, e1: e1.no });
       excl += ar;
     }
     const areaPoly = Math.abs(area2(poly)), areaIn = num(L.siteArea), areaBase = areaIn || areaPoly, areaEff = Math.max(0, areaBase - excl);
-    const outPts = bld.filter((p) => !inside(p, poly) && E.every((e) => segDist(p, e.a, e.b) > 0.05)).length;
+    const outPts = bldPts.filter((p) => !inside(p, poly) && E.every((e) => segDist(p, e.a, e.b) > 0.05)).length;
     // 높이 한계와 일조
     const caps = [];
     // 정북 인접 대지와 지표면 높이가 다르면 두 지표면의 평균 수평면에서 높이를 잰다(영 제119조①5호 나목)
@@ -335,7 +438,7 @@
     if (sunOn) {
       sun = { rows: [], worst: null };
       for (const x of floors) {
-        let dm = Infinity; for (const p of x.hull) dm = Math.min(dm, northD(p));
+        let dm = Infinity; for (const P of x.polys) for (const p of samplePoly(P, 1)) dm = Math.min(dm, northD(p));
         const req = sunReq(Math.max(0, x.top - sunDz)), row = { name: x.name, top: x.top, bot: x.bot, d: dm, req, margin: dm - req };
         sun.rows.push(row);
         if (!sun.worst || row.margin < sun.worst.margin) sun.worst = row;
@@ -365,7 +468,7 @@
       cells++;
     }
     const lineP = offsetPoly(poly, E.map((e) => e.widen)), buildP = offsetPoly(poly, E.map((e) => e.req));
-    return { ok: true, src, th, poly, E, cuts, bld, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, sbRoad, sbLot,
+    return { ok: true, src, th, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, sbRoad, sbLot,
       grid: { x0, y0, cs, nx, ny, h: gh }, buildArea: cells * cs * cs, lineP, buildP, inv, raw: raw || null, sunReq };
   }
 
@@ -545,7 +648,7 @@
   }
 
   const GROUPS = [['zone', '용도지역과 규모'], ['line', '건축선과 건축 가능 영역'], ['height', '높이 제한'], ['duty', '대지에 딸린 의무'], ['dist', '지역·지구 추가 규제']];
-  const api = { analyze, geometry, capacity, siteFromModel, outlines, hull, area2, simplify, offsetPoly, rayNorth, cornerCut, setbackLaw, DEFAULTS, GROUPS, DZ, EDGE_T };
+  const api = { analyze, geometry, capacity, siteFromModel, outlines, rasterOutline, polysSegDist, segSegDist, hull, area2, simplify, offsetPoly, rayNorth, cornerCut, setbackLaw, DEFAULTS, GROUPS, DZ, EDGE_T };
   if (node) module.exports = api;
   else root.BimSite = api;
 })(typeof self !== 'undefined' ? self : this);

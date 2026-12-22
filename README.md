@@ -1,6 +1,6 @@
 # 건축계획안 검토
 
-완성한 건축계획안의 3D 모델(Rhino .3dm, SketchUp .skp, Revit에서 내보낸 .ifc)을 올리면 대지 조건, 건축 법규, 구조, 시공·공정, 공사비, 절감 대안, 위험을 개략 검토해 주는 도구입니다. 건축학과 학생이 계획안을 스스로 점검하는 용도로 만들었습니다.
+완성한 건축계획안의 3D 모델(Rhino .3dm, SketchUp .skp, Revit .rvt, AutoCAD .dwg, IFC .ifc)을 올리면 대지 조건, 건축 법규, 구조, 시공·공정, 공사비, 절감 대안, 위험을 개략 검토해 주는 도구입니다. 건축학과 학생이 계획안을 스스로 점검하는 용도로 만들었습니다.
 
 - 서버 없이 브라우저에서만 동작합니다. 올린 모델 파일은 어디로도 전송되지 않습니다.
 - 판정은 계획 단계의 사전 검토이며, 인허가·구조 설계·견적을 대신하지 않습니다.
@@ -10,6 +10,19 @@
 ## 파일
 
 - `index.html`, `css/app.css` — 화면
-- `js/` — 모델 읽기(`ifc.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
+- `js/` — 모델 읽기(`ifc.js`, `dwg.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
 
 빌드 과정이 없습니다. 파일을 고쳐 올리면 그대로 반영됩니다.
+
+## 함께 쓰는 공개 소프트웨어
+
+| 무엇을 | 이름 | 라이선스 | 어떻게 |
+|---|---|---|---|
+| Rhino 파일 읽기 | rhino3dm 8.4.0 | MIT | 쓸 때 jsDelivr에서 불러옴 |
+| SketchUp 파일 읽기 | openskp 1.11.0 | MIT | `js/vendor/openskp.js`에 포함 |
+| Revit 파일 읽기 | rvt-rs 0.29.0 (5a48202) | Apache-2.0 | 소스를 웹어셈블리로 빌드해 `js/vendor/rvt/`에 포함. `LICENSE.txt`, `NOTICE.txt` 동봉. 원본은 바꾸지 않음 |
+| AutoCAD 파일 읽기 | LibreDWG (@mlightcad/libredwg-web 0.9.16) | GPL-3.0 | 쓸 때 jsDelivr에서 불러옴. 소스: https://github.com/mlightcad/libredwg-web |
+| 3D 화면 | three.js r147 | MIT | jsDelivr에서 불러옴 |
+| 지도 | Leaflet 1.9.4 | BSD-2-Clause | jsDelivr에서 불러옴 |
+
+AutoCAD 읽기에 GPL-3.0 라이브러리를 쓰므로, 이 도구를 고쳐 다시 배포할 때는 GPL-3.0의 조건(소스 공개 등)을 따라야 합니다. 이 저장소의 파일은 모두 공개되어 있습니다.

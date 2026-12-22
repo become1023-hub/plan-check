@@ -672,7 +672,7 @@
     if (above.length >= 2 && auto.fpA > 0 && f.plan && f.plan.floors && f.plan.floors.length === above.length) {
       let k = 0, ph = 0, pa = 0, foot = 0;
       for (let i = above.length - 1; i >= 1; i--) {
-        const hull = f.plan.floors[i].hull, ar = hull && hull.length >= 3 ? Math.abs(ST.area2(hull)) : Infinity;
+        const pf = f.plan.floors[i], hull = pf.hull, ar = pf.area > 0 ? pf.area : hull && hull.length >= 3 ? Math.abs(ST.area2(hull)) : Infinity;
         if (ar <= auto.fpA / 8 + 0.5) { k++; ph += above[i].h; pa += above[i].area; foot = Math.max(foot, ar); } else break;
       }
       if (k) f.pent = { floors: k, h: ph, area: pa * pScale * pScale, foot: foot * pScale * pScale, name: above[above.length - k].name };
