@@ -211,6 +211,8 @@ a{color:var(--accent)}
 #tab-law .sec,#tab-site .sec{margin-top:18px}
 
 /* 대지 분석 */
+.zone-read{display:flex;flex-direction:column;gap:8px;align-items:flex-start;margin:10px 0 2px}
+.zone-read .map-msg{margin:0}
 .form .form-note{grid-column:1/-1;margin:0;max-width:none}
 .form-h{grid-column:1/-1;font:500 13px var(--body);color:var(--ink);margin:8px 0 0;padding-top:10px;border-top:1px solid var(--line)}
 .form-h small{font-weight:400;color:var(--ink-2);margin-left:6px}

@@ -34,7 +34,7 @@
     else if (OD && OD.get(L.ord)) {
       // 지역 조례: 도시·군계획 조례 본문에서 읽은 값. 법령 상한을 넘는 값은 쓰지 않는다
       const R = OD.get(L.ord), b = R.b[Z.id], f = R.f[Z.id];
-      if (b != null && f != null) { o.bcr = Math.min(b, Z.bcr); o.far = Math.min(f, Z.far[1]); o.src = R.o + ' ' + R.ba + '·' + R.fa + '(시행 ' + R.e + ')'; o.soft = false; o.reg = R; }
+      if (b != null && f != null) { o.bcr = Math.min(b, Z.bcr); o.far = Math.min(f, Z.far[1]); o.src = R.o + ' ' + (R.ba === R.fa ? R.ba : R.ba + '·' + R.fa) + '(시행 ' + R.e + ')'; o.soft = false; o.reg = R; }
       else if (R.nv) o.src += ' — ' + R.o + '는 값을 별표로 정해 읽지 못했습니다. 조례 값을 직접 넣으세요';
       else o.src += ' — ' + R.o + '에는 이 용도지역의 값이 없습니다';
     }
@@ -200,10 +200,14 @@
       const law = ['주차장법 제19조', '주차장법 시행령 제6조·별표 1'];
       if (!U.park) add({ id: 'park', grp: 'site', title: '부설주차장', status: 'info', value: '주택건설기준 적용', why: '공동주택의 주차 대수는 「주택건설기준 등에 관한 규정」 제27조에 따라 세대의 전용면적으로 계산합니다. 세대 구성이 정해지면 따로 계산해야 합니다.', law: law.concat(['주택건설기준 등에 관한 규정 제27조']) });
       else {
-        const pArea = gfa + bRoomAll, need = Math.max(0, Math.floor(pArea / U.park + 0.5)), plan = num(L.park);
-        let status = 'info', why = U.n.replace(/\(.*\)/, '') + (U.park === 300 ? '은 그 밖의 건축물로 보아' : '은') + ' 시설면적 ' + U.park + '㎡당 1대를 둡니다. ' + (bRoomAll > 0 ? '지상 연면적 ' + n0(gfa) + '㎡에 지하층 거실 ' + n0(bRoomAll) + '㎡를 더한 ' + n0(pArea) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층의 나머지는 주차장·기계실로 보고 뺐습니다).' : '지상 연면적 ' + n0(gfa) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층은 주차장·기계실로 보고 뺐습니다).') + ' 지자체 조례가 이 기준을 강화하거나 완화할 수 있고, 서울처럼 더 많이 요구하는 곳이 많습니다.';
+        // 지역 조례의 부설주차장 설치기준(주차장 조례 별표)을 읽은 지역이면 그 값을 쓴다
+        const PKEY = { office: 'office', retail: 'retail', hotel: 'hotel', museum: 'culture', hall: 'culture', hospital: 'hospital', gym: 'gym', religion: 'religion', lab: 'etc', school: 'etc', library: 'etc', fab: 'factory', factory: 'factory', battery: 'factory', bio: 'factory', chem: 'factory', power: 'power', logistics: 'store', datacenter: 'dc', mixed: 'office' };
+        const RG = OD && OD.get(L.ord), rk = PKEY[use.id], rv = RG && RG.pk && rk ? RG.pk[rk] : 0, per = rv || U.park;
+        const pArea = gfa + bRoomAll, need = Math.max(0, Math.floor(pArea / per + 0.5)), plan = num(L.park);
+        if (rv) law.push(RG.po + '(시행 ' + RG.pe + ')');
+        let status = 'info', why = U.n.replace(/\(.*\)/, '') + (rv ? '은 ' + RG.po + '에 따라' : U.park === 300 ? '은 그 밖의 건축물로 보아' : '은') + ' 시설면적 ' + per + '㎡당 1대를 둡니다' + (rv && rv !== U.park ? '(법령 기준은 ' + U.park + '㎡당 1대)' : '') + '. ' + (bRoomAll > 0 ? '지상 연면적 ' + n0(gfa) + '㎡에 지하층 거실 ' + n0(bRoomAll) + '㎡를 더한 ' + n0(pArea) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층의 나머지는 주차장·기계실로 보고 뺐습니다).' : '지상 연면적 ' + n0(gfa) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층은 주차장·기계실로 보고 뺐습니다).') + (rv ? (RG.pm[rk] ? ' 조례 표의 이 칸에는 지역 구분이나 예외에 따른 값이 함께 적혀 있어 첫 값을 썼습니다. 조례 원문을 확인하세요.' : '') + ' 주차장 설치제한 지역, 기계식 주차, 장애인 전용 구획 같은 세부 규정은 조례 본문을 따릅니다.' : RG && RG.pk ? ' ' + RG.po + '에서 이 용도의 값을 찾지 못해 법령 기준으로 계산했습니다.' : RG ? ' 이 지역 주차장 조례의 설치기준 표는 읽지 못해 법령 기준으로 계산했습니다. 조례가 더 많이 요구할 수 있습니다.' : ' 지자체 조례가 이 기준을 강화하거나 완화할 수 있고, 서울처럼 더 많이 요구하는 곳이 많습니다. 지역 조례를 고르면 그 지역 기준으로 계산합니다.');
         if (plan) { status = plan >= need ? 'ok' : 'bad'; why += ' 계획한 주차 대수는 ' + n0(plan) + '대입니다.'; }
-        add({ id: 'park', grp: 'site', title: '부설주차장', status, value: '법령 기준 ' + n0(need) + '대', why, fix: status === 'bad' ? '주차 대수를 ' + n0(need) + '대 이상으로 늘리세요. 1대에 약 30~35㎡(통로 포함)가 듭니다.' : '', law, calc: [{ k: '주차 대수', f: '시설면적 ÷ ' + U.park + '㎡ (0.5 이상 올림)', v: n0(gfa) + ' ÷ ' + U.park + ' = ' + n0(need) + '대', ref: '주차장법 시행령 별표 1' }] });
+        add({ id: 'park', grp: 'site', title: '부설주차장', status, value: (rv ? '조례 기준 ' : '법령 기준 ') + n0(need) + '대', why, fix: status === 'bad' ? '주차 대수를 ' + n0(need) + '대 이상으로 늘리세요. 1대에 약 30~35㎡(통로 포함)가 듭니다.' : '', law, calc: [{ k: '주차 대수', f: '시설면적 ÷ ' + per + '㎡ (0.5 이상 올림)', v: n0(pArea) + ' ÷ ' + per + ' = ' + n0(need) + '대', ref: rv ? RG.po : '주차장법 시행령 별표 1' }] });
       }
     }
 

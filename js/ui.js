@@ -67,7 +67,7 @@
   function lawVis() {
     const vis = (cls, on) => document.querySelectorAll('#siteForm .' + cls).forEach((el) => { el.hidden = !on; });
     { const R = OD && OD.get(S.law.ord), el = $('ordNote'); if (el) { el.hidden = !R; if (R) el.textContent = R.nv ? R.o + '(시행 ' + R.e + ')는 건폐율·용적률을 별표로 정해 값을 읽지 못했습니다. 법령 상한으로 계산하니 "조례 값 직접 입력"을 쓰세요.' :
-      (S.law.ordAuto ? '지도에서 고른 주소에 맞춰 골랐습니다. ' : '') + R.o + '(시행 ' + R.e + ') ' + R.ba + '·' + R.fa + '에서 읽은 값입니다.' + (R.la ? ' 조경 비율은 ' + R.lo + '에서 읽었습니다.' : ' 조경 비율은 이 지역 건축 조례에서 읽지 못해 법령 기준으로 안내합니다.') + ' 대지 안의 공지, 주차장 설치기준처럼 조례의 별표로 정한 값은 아직 반영하지 않았습니다.'; } }
+      (S.law.ordAuto ? '지도에서 고른 주소에 맞춰 골랐습니다. ' : '') + R.o + '(시행 ' + R.e + ') ' + (R.ba === R.fa ? R.ba : R.ba + '·' + R.fa) + '에서 읽은 값입니다.' + (R.la ? ' 조경 비율은 ' + R.lo + '에서 읽었습니다.' : ' 조경 비율은 이 지역 건축 조례에서 읽지 못해 법령 기준으로 안내합니다.') + (R.pk ? ' 부설주차장은 ' + R.po + '의 값을 씁니다.' : ' 이 지역 주차장 조례의 설치기준 표는 읽지 못해 법령 기준을 씁니다.') + ' 대지 안의 공지처럼 건축 조례의 별표로 정한 값은 아직 반영하지 않았습니다.'; } }
     vis('l-custom', S.law.ord === 'custom'); vis('l-dup', !!S.law.dup); vis('l-alt', !!S.law.dzAlt); vis('l-air', !!S.law.dzAir);
     vis('l-rect', S.law.siteMode === 'rect' || !(facts && facts.siteRaw));
   }
@@ -281,7 +281,7 @@
     const laws = LD.LAWS.map((x) => '<li><a href="' + encodeURI(x.u) + '" rel="noopener">' + esc(x.n) + '</a> <span class="sub">' + esc(x.d) + '</span></li>').join('');
     h += '<details class="fold"><summary>읽은 법령과 다루지 않은 범위</summary><div class="fold-body">' +
       '<h5 class="sub-h">읽은 법령(국가법령정보센터, 2026년 12월 21~22일 확인)</h5><ul class="srcs">' + laws + '</ul>' +
-      '<p class="cap">이 검토에 넣지 않은 것: 조례의 별표로 정한 값(대지 안의 공지, 주차장 설치기준, 용도지역별 허용 건축물), 개별 지구단위계획의 지침, 소방시설의 화재안전기준(배치·수량·성능), 편의시설의 세부 치수, 에너지 성능 계산, 환경영향평가·재해영향평가, 지자체 조례로 정한 심의 대상. 소방시설·편의시설·심의 대상은 규모와 용도로만 가렸고, 창이 적은 층(무창층)처럼 모델에서 알 수 없는 조건은 보지 않았습니다. 판정은 계획 단계의 사전 검토이며 인허가 판단을 대신하지 않습니다.</p></div></details>';
+      '<p class="cap">이 검토에 넣지 않은 것: 건축 조례·도시계획 조례의 별표로 정한 값(대지 안의 공지, 용도지역별 허용 건축물), 주차장 조례의 설치제한 지역과 세부 규정, 개별 지구단위계획의 지침, 소방시설의 화재안전기준(배치·수량·성능), 편의시설의 세부 치수, 에너지 성능 계산, 환경영향평가·재해영향평가, 지자체 조례로 정한 심의 대상. 소방시설·편의시설·심의 대상은 규모와 용도로만 가렸고, 창이 적은 층(무창층)처럼 모델에서 알 수 없는 조건은 보지 않았습니다. 판정은 계획 단계의 사전 검토이며 인허가 판단을 대신하지 않습니다.</p></div></details>';
     $('lawOut').innerHTML = h;
   }
 
@@ -621,12 +621,40 @@
     const autoOrd = (v) => {
       const k = v ? (v.name || '') + '|' + (v.addr || '') : '';
       if (!OD || !k || k === ordSeen) return; ordSeen = k;
-      if (!(S.law.ord === 'law' || !S.law.ord || S.law.ordAuto)) return;
+      if (!(S.law.ord === 'law' || !S.law.ord || S.law.ordAuto || S.law.demo)) return;
       const R = OD.find((v.addr || '') + ' ' + (v.name || '')); if (!R) return;
       const val = R.key === '서울특별시/_본청' ? 'seoul' : 'o:' + R.key; if (S.law.ord === val) return;
       S.law.ord = val; S.law.ordAuto = true; syncLaw(); recompute('none');
     };
-    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); } });
+    // 브이월드에서 대지 위치의 용도지역·지구·구역을 읽어 대지 조건에 채운다(홈페이지에서만). 값(높이·건폐율 등)은 자료에 없어 채우지 않는다
+    const ZFLAG = [['dzFire', '방화지구'], ['dzAlt', '고도지구'], ['dzView', '경관지구'], ['dzPrevent', '방재지구'], ['dzProtect', '보호지구'], ['dzRestrict', '특정용도제한지구'], ['dzGb', '개발제한구역']];
+    let zBusy = false;
+    const zoneApply = (r) => {
+      const box = $('zoneRead'); box.hidden = false;
+      if (!r) { box.textContent = '먼저 주소를 찾아 대지 위치를 정하세요.'; return; }
+      const got = [], need = [];
+      const zn = r.zones.map((u) => u.replace(/\s+/g, '')), Z = LD.ZONES.find((z) => zn.some((u) => u.indexOf(z.name) === 0));
+      if (Z) { S.law.zone = Z.id; got.push('용도지역 ' + r.zones[zn.findIndex((u) => u.indexOf(Z.name) === 0)]); if (r.zones.length > 1) need.push('이 점에 용도지역이 ' + r.zones.join(', ') + '(으)로 겹쳐 나왔으니 대지가 어느 쪽인지 확인하세요'); }
+      else if (r.ok.zone) need.push(r.zones.length ? '용도지역 "' + r.zones.join(', ') + '"을 이 도구의 21개 용도지역에 맞추지 못했습니다' : '이 점에는 용도지역 자료가 없습니다');
+      for (const [k, nm] of ZFLAG) { if (!r.ok[k]) continue; S.law[k] = !!r.flags[k]; if (r.flags[k]) got.push(nm); }
+      if (r.ok.dup) { S.law.dup = !!r.flags.dup; if (r.flags.dup) got.push('지구단위계획구역' + (r.names.dup ? '(' + r.names.dup + ')' : '')); }
+      if (r.ok.dzEdu) { S.law.dzEdu = r.flags.dzEdu || ''; if (r.flags.dzEdu) got.push('교육환경 ' + (r.flags.dzEdu === 'abs' ? '절대' : '상대') + '보호구역' + (r.names.dzEdu ? '(' + r.names.dzEdu + ')' : '')); }
+      if (OD && (S.law.ord === 'law' || !S.law.ord || S.law.ordAuto || S.law.demo) && r.sido) { const R = OD.find(r.sido + ' ' + r.sigg.replace(/(시|군)(.+구)$/, '$1 $2')); if (R) { S.law.ord = R.key === '서울특별시/_본청' ? 'seoul' : 'o:' + R.key; S.law.ordAuto = true; got.push(R.n + ' 조례'); } }
+      if (r.flags.dzAlt) need.push('고도지구 최고높이');
+      if (r.flags.dup) need.push('지구단위계획의 건폐율·용적률·높이');
+      S.law.demo = false; syncLaw(); recompute('none');
+      box.textContent = (got.length ? '브이월드 자료(국토교통부 제공)에서 읽어 대지 조건에 채웠습니다: ' + got.join(' · ') + '.' : '브이월드 자료에서 이 위치에 걸린 용도지역·지구를 찾지 못했습니다.') +
+        (need.length ? ' 직접 확인할 것: ' + need.join(', ') + '.' : '') + ' 가로구역별 최고높이, 역사문화환경 보존지역, 비행안전구역은 이 자료에 없어 따로 확인해 넣어야 합니다. 대지 위치 표시의 한 점으로 읽은 결과입니다.' +
+        (r.fail ? ' (' + r.fail + '개 항목은 응답을 받지 못해 건드리지 않았습니다.)' : '');
+    };
+    const zoneRead = async () => {
+      if (zBusy || !SM.canRead || !SM.canRead()) { if (!zBusy && SM.canRead) zoneApply(null); return; }
+      zBusy = true; const box = $('zoneRead'); box.hidden = false; box.textContent = '브이월드에서 이 위치의 용도지역·지구를 읽는 중입니다…';
+      try { zoneApply(await SM.readZones()); } catch (e) { box.textContent = '브이월드에서 읽지 못했습니다. 잠시 뒤 다시 눌러 주세요.'; }
+      zBusy = false;
+    };
+    if (window.BIM_CONFIG && window.BIM_CONFIG.map === 'vworld' && window.BIM_CONFIG.vworldKey) { $('zoneReadBox').hidden = false; $('zoneReadBtn').addEventListener('click', zoneRead); }
+    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); }, picked: zoneRead });
     for (const id of ['lawForm', 'siteForm']) {
       $(id).addEventListener('input', onLaw);
       $(id).addEventListener('change', onLaw);

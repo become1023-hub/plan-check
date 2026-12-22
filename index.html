@@ -176,6 +176,10 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
             <span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button></span>
             <span class="grp"><span class="lab">대지 옮기기</span><button type="button" data-map="w" aria-label="서쪽으로">←</button><button type="button" data-map="n" aria-label="북쪽으로">↑</button><button type="button" data-map="s" aria-label="남쪽으로">↓</button><button type="button" data-map="e" aria-label="동쪽으로">→</button><button type="button" data-map="reset">가운데로</button></span>
           </div>
+          <div class="zone-read" id="zoneReadBox" hidden>
+            <button type="button" class="btn" id="zoneReadBtn">이 위치의 용도지역·지구 읽기</button>
+            <p class="map-msg" id="zoneRead" role="status" hidden></p>
+          </div>
           <p class="cap" id="mapCap"></p>
         </div>
         <h3 class="sec">대지 조건</h3>

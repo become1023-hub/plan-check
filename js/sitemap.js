@@ -193,6 +193,31 @@
       document.head.appendChild(s);
     });
   }
+  // 브이월드 2D 데이터 API(GetFeature): 대지 위치의 한 점에 걸린 용도지역·지구·구역을 읽는다.
+  // 서비스 ID는 브이월드 API 레퍼런스(2026-12-22 확인): 용도지역 UQ111~114, 방화 UQ124, 고도 UQ123, 경관 UQ121, 방재 UQ125, 보호 UQ126,
+  // 특정용도제한 UQ130, 개발제한구역 UD801, 지구단위계획 UPISUQ161, 교육환경보호구역 UO101. 높이·건폐율 같은 값은 이 자료에 없다.
+  const ZL = [['LT_C_UQ111', 'zone'], ['LT_C_UQ112', 'zone'], ['LT_C_UQ113', 'zone'], ['LT_C_UQ114', 'zone'], ['LT_C_UQ124', 'dzFire'], ['LT_C_UQ123', 'dzAlt'], ['LT_C_UQ121', 'dzView'], ['LT_C_UQ125', 'dzPrevent'],
+    ['LT_C_UQ126', 'dzProtect'], ['LT_C_UQ130', 'dzRestrict'], ['LT_C_UD801', 'dzGb'], ['LT_C_UPISUQ161', 'dup'], ['LT_C_UO101', 'dzEdu']];
+  async function readZones() {
+    const s = st();
+    if (!WEB || !CFG.vworldKey || !s || !isFinite(s.lat)) return null;
+    const lat = s.lat + (+s.oy || 0) / 111320, lng = s.lng + (+s.ox || 0) / (111320 * Math.cos(s.lat * Math.PI / 180));
+    const base = VW + 'data?service=data&request=GetFeature&version=2.0&format=json&errorformat=json&geometry=false&size=10&crs=EPSG:4326&key=' + encodeURIComponent(CFG.vworldKey) +
+      '&domain=' + encodeURIComponent(location.hostname) + '&geomFilter=' + encodeURIComponent('POINT(' + lng.toFixed(7) + ' ' + lat.toFixed(7) + ')') + '&data=';
+    const runs = await Promise.all(ZL.map((x) => jsonp(base + x[0]).catch(() => null)));
+    const out = { lat, lng, zones: [], sido: '', sigg: '', flags: {}, names: {}, ok: {}, fail: 0 };
+    runs.forEach((j, i) => {
+      const r = j && j.response, k = ZL[i][1];
+      if (!r || (r.status !== 'OK' && r.status !== 'NOT_FOUND')) { out.fail++; return; }
+      out.ok[k] = true;
+      const ps = r.status === 'OK' ? ((((r.result || {}).featureCollection || {}).features) || []).map((f) => f.properties || {}) : [];
+      if (k === 'zone') { for (const p of ps) { const u = String(p.uname || '').trim(); if (!u) continue; if (out.zones.indexOf(u) < 0) out.zones.push(u.slice(0, 40)); out.sido = out.sido || String(p.sido_name || '').slice(0, 20); out.sigg = out.sigg || String(p.sigg_name || '').slice(0, 20); } }
+      else if (k === 'dup') { if (ps.length) { out.flags.dup = true; out.names.dup = String(ps[0].dgm_nm || '').slice(0, 40); } }
+      else if (k === 'dzEdu') { if (ps.length) { out.flags.dzEdu = ps.some((p) => /절대/.test(String(p.uname || ''))) ? 'abs' : 'rel'; out.names.dzEdu = String((ps.find((p) => p.remark) || {}).remark || '').slice(0, 40); } }
+      else if (ps.length) out.flags[k] = true;
+    });
+    return out;
+  }
   async function webSearch(q) {
     const base = VW + 'search?service=search&request=search&version=2.0&crs=EPSG:4326&size=5&page=1&format=json&errorformat=json&key=' + encodeURIComponent(CFG.vworldKey) + '&query=' + encodeURIComponent(q.slice(0, 120));
     const runs = await Promise.all(['&type=address&category=road', '&type=address&category=parcel', '&type=place'].map((x) => jsonp(base + x).catch(() => null)));
@@ -303,7 +328,7 @@
     try {
       const list = await webSearch(q);
       if (!list.length) msg('찾은 곳이 없습니다. 도로명 주소, 지번 주소, 가까운 건물 이름으로 다시 찾아 보세요.', 'err');
-      else { msg(''); showResults(list, (r) => { $('mapResults').hidden = true; io.set(Object.assign({ style: 'map' }, st(), { lat: r.lat, lng: r.lng, name: r.name, addr: r.addr || '', zoom: 18, ox: 0, oy: 0 })); map.setView([r.lat, r.lng], 18); webDraw(); }); }
+      else { msg(''); showResults(list, (r) => { $('mapResults').hidden = true; io.set(Object.assign({ style: 'map' }, st(), { lat: r.lat, lng: r.lng, name: r.name, addr: r.addr || '', zoom: 18, ox: 0, oy: 0 })); if (io.picked) setTimeout(io.picked, 0); map.setView([r.lat, r.lng], 18); webDraw(); }); }
     } catch (e) { msg('브이월드 검색에 연결하지 못했습니다. 잠시 뒤에 다시 시도하세요.', 'err'); }
     busy = false;
   }
@@ -322,7 +347,7 @@
     init(o) {
       io = o;
       if (WEB) {
-        $('mapHint').textContent = '주소를 찾아 브이월드 지도 위에 대지 경계와 건물 윤곽을 겹쳐 봅니다. 지적도와 용도지역, 용도지구, 지구단위계획구역을 켜서 대지에 걸린 규제를 지도에서 확인할 수 있습니다.';
+        $('mapHint').textContent = '주소를 찾아 브이월드 지도 위에 대지 경계와 건물 윤곽을 겹쳐 봅니다. 지적도와 용도지역, 용도지구, 지구단위계획구역을 켜서 대지에 걸린 규제를 지도에서 확인할 수 있습니다. 주소를 고르거나 "이 위치의 용도지역·지구 읽기"를 누르면 그 위치의 용도지역과 지구·구역 지정을 브이월드에서 읽어 아래 대지 조건에 채웁니다(위치 좌표가 브이월드로 전송됩니다).';
         if (!CFG.vworldKey) { $('mapSearch').hidden = true; msg('브이월드 인증키가 설정되지 않아 지도를 표시하지 못합니다.'); return; }
         $('mapSearch').addEventListener('submit', (e) => { e.preventDefault(); const q = $('mapQ').value.trim(); if (q && map) webFind(q); });
         $('mapTools').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-map]'); if (b) webAct(b.dataset.map); });
@@ -332,6 +357,7 @@
       $('mapTools').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-map]'); if (b) act(b.dataset.map); });
       bindDrag();
     },
+    readZones, canRead() { const s = st(); return !!(WEB && CFG.vworldKey && s && isFinite(s.lat)); },
     // 대지 형상이 바뀔 때마다
     update(g) { geo = g; if (!started) return; if (WEB) webDraw(); else { drawOverlay(); tools(); } },
     // 대지 분석 탭이 열릴 때: 저장해 둔 위치가 있으면 지도를 다시 받는다
