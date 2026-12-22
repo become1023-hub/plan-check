@@ -130,14 +130,14 @@
     return '<svg class="chart" viewBox="0 0 600 ' + H + '" role="img" aria-label="구조 형식별 경제 스팬 범위와 이 계획안의 스팬">' + out + '</svg>';
   };
 
-  const TASK_COLOR = { prep: 'ind', earth: 'ground', found: 'ground', sub: 'frame', frame: 'frame', env: 'env', mep: 'mep', fin: 'fin', land: 'etc', comm: 'ind' };
+  const TASK_COLOR = { prep: 'ind', wall: 'ground', earth: 'ground', found: 'ground', tdcol: 'frame', sub: 'frame', frame: 'frame', tcup: 'etc', tcdown: 'etc', env: 'env', mep: 'mep', mepE: 'mep', elev: 'mep', fin: 'fin', land: 'etc', comm: 'ind', close: 'ind' };
   C.dateAt = function (sc, day) {
     const A = root.BimAnalysis;
     const m = A.monthOf(sc.start, Math.max(0, day));
     return m.y + '.' + String(m.m).padStart(2, '0');
   };
   C.gantt = function (sc) {
-    const x0 = 96, x1 = 588, top = 24, rh = 22;
+    const x0 = 158, x1 = 588, top = 24, rh = 22;
     const H = top + sc.tasks.length * rh + 6;
     const X = (d) => x0 + (x1 - x0) * d / sc.total;
     const M = sc.total / 30.44;
@@ -163,6 +163,46 @@
     });
     out += '<line id="ganttNow" x1="0" x2="0" y1="' + (top - 6) + '" y2="' + (H - 2) + '" stroke="var(--ink)" stroke-width="1.5" visibility="hidden"/>';
     return '<svg class="chart" id="ganttSvg" data-x0="' + x0 + '" data-x1="' + x1 + '" viewBox="0 0 600 ' + H + '" role="img" aria-label="공정표">' + out + '</svg>';
+  };
+
+  // 공사 기간의 구성(가로 누적 막대)
+  C.PARTC = { prep: 'var(--s-ind)', work: 'var(--s2)', hol: 'var(--s6)', wthr: 'var(--s4)', winter: 'var(--s3)', close: 'var(--s-esc)' };
+  const PARTN = { prep: '준비기간', work: '작업일수', hol: '토·일·공휴일', wthr: '기상 비작업일', winter: '겨울철 능률 저하', close: '정리기간' };
+  C.PHASE = { prep: '준비', earth: '토공·기초', frame: '골조', in: '마감·설비', close: '정리' };
+  C.parts = function (sc) {
+    const W = 600, p = sc.parts; let x = 0, out = '';
+    for (const k of ['prep', 'work', 'hol', 'wthr', 'winter', 'close']) {
+      const v = p[k]; if (!(v > 0.5)) continue;
+      const w = W * v / sc.total;
+      out += '<g data-tip="' + esc(PARTN[k] + '\n' + Math.round(v) + '일 · ' + f1(v / sc.total * 100) + '%') + '"><rect x="' + (x + 1).toFixed(1) + '" y="4" width="' + Math.max(1, w - 2).toFixed(1) + '" height="30" rx="3" fill="' + C.PARTC[k] + '"/>';
+      if (w > 62) out += '<text x="' + (x + w / 2).toFixed(1) + '" y="52" text-anchor="middle">' + PARTN[k] + ' ' + Math.round(v) + '일</text>';
+      out += '</g>'; x += w;
+    }
+    return '<svg class="chart" viewBox="0 0 600 58" role="img" aria-label="공사 기간의 구성">' + out + '</svg>';
+  };
+  // 달마다의 비작업일(세로 누적 막대): 토·일, 평일 공휴일, 기상(겹치는 날 제외)
+  C.nonwork = function (sc) {
+    const n = sc.cal.length, x0 = 30, x1 = 596, top = 10, base = 132, max = 20;
+    const bw = (x1 - x0) / n, Y = (v) => base - (base - top) * v / max;
+    let out = '';
+    for (const v of [0, 5, 10, 15, 20]) out += '<line x1="' + x0 + '" x2="' + x1 + '" y1="' + Y(v) + '" y2="' + Y(v) + '" class="grid"/><text x="' + (x0 - 5) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>';
+    const step = n <= 14 ? 1 : n <= 30 ? 3 : 6;
+    let seg = null; const segs = [];
+    sc.cal.forEach((c, i) => {
+      const x = x0 + i * bw, off = c.cls === 'prep' || c.cls === 'close', wx = Math.max(0, c.A - c.C);
+      const tipTxt = c.y + '.' + String(c.m).padStart(2, '0') + ' · ' + C.PHASE[c.cls] + '\n토·일 ' + c.wk + '일, 평일 공휴일 ' + c.hol + '일' + (c.names.length ? ' (' + c.names.join(', ') + ')' : '') + '\n기상 ' + f1(c.A) + '일 − 겹침 ' + c.C + '일' + (off ? '\n준비·정리기간에는 비작업일을 따로 더하지 않음' : '\n비작업일 ' + f1(c.N) + '일 / ' + c.D + '일');
+      let y = base; const bar = (v, col) => { if (v <= 0) return ''; const h = (base - top) * v / max; y -= h; return '<rect x="' + (x + 1).toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + Math.max(1, bw - 2).toFixed(1) + '" height="' + Math.max(0.5, h - 1).toFixed(1) + '" fill="' + col + '"/>'; };
+      out += '<g data-tip="' + esc(tipTxt) + '"' + (off ? ' opacity=".35"' : '') + '><rect x="' + x.toFixed(1) + '" y="' + top + '" width="' + bw.toFixed(1) + '" height="' + (base - top) + '" fill="transparent"/>' + bar(c.wk, 'var(--s6)') + bar(c.hol, 'var(--s5)') + bar(wx, 'var(--s4)') + '</g>';
+      if (i % step === 0) out += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (base + 13) + '" text-anchor="middle">' + String(c.y).slice(2) + '.' + String(c.m).padStart(2, '0') + '</text>';
+      if (!seg || seg.cls !== c.cls) { seg = { cls: c.cls, a: i, b: i + 1 }; segs.push(seg); } else seg.b = i + 1;
+    });
+    for (const g of segs) {
+      const xa = x0 + g.a * bw, xb = x0 + g.b * bw;
+      out += '<line x1="' + (xa + 2).toFixed(1) + '" x2="' + (xb - 2).toFixed(1) + '" y1="' + (base + 22) + '" y2="' + (base + 22) + '" stroke="var(--ink-2)" stroke-width="1.5"/>';
+      if (xb - xa > 40) out += '<text x="' + ((xa + xb) / 2).toFixed(1) + '" y="' + (base + 36) + '" text-anchor="middle">' + C.PHASE[g.cls] + '</text>';
+    }
+    const lg = [['var(--s6)', '토·일'], ['var(--s5)', '평일에 걸린 공휴일'], ['var(--s4)', '기상(공휴일과 겹치는 날 제외)']].map((x) => '<span><i class="sw" style="background:' + x[0] + '"></i>' + x[1] + '</span>').join('');
+    return '<svg class="chart" viewBox="0 0 600 ' + (base + 42) + '" role="img" aria-label="달마다의 비작업일">' + out + '</svg><div class="chart-lg">' + lg + '</div>';
   };
 
   // 직접비 구성(가로 누적 막대)

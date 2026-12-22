@@ -194,7 +194,7 @@
   ];
 
   const UNIT = {
-    retain: { none: 0, hpile: 30, cip: 48, slurry: 105 }, // 흙막이 벽면적당(지보공 포함)
+    retain: { none: 0, hpile: 30, sheet: 36, pip: 40, cip: 48, scw: 44, slurry: 105 }, // 흙막이 벽면적당(지보공 포함). sheet·pip·scw는 임시값
     shallowExc: 3.0,     // 지하층 없을 때 건축면적당 터파기·되메우기
     matConc: 40,         // 매트 기초 콘크리트(철근·거푸집 포함) ㎥당
     spread: 9,           // 독립·줄기초 건축면적당

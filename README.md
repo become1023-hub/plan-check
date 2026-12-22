@@ -10,7 +10,7 @@
 ## 파일
 
 - `index.html`, `css/app.css` — 화면
-- `js/` — 모델 읽기(`ifc.js`, `dwg.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
+- `js/` — 모델 읽기(`ifc.js`, `dwg.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`, 공법 선택지 `methods.js`, 지역별 기상·공휴일 `wxdata.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
 
 빌드 과정이 없습니다. 파일을 고쳐 올리면 그대로 반영됩니다.
 

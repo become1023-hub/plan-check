@@ -8,7 +8,7 @@
   const f1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
   const TABS = ['plan', 'site', 'law', 'structure', 'build', 'cost', 'saving', 'risk'];
   const KEY = 'plancheck.settings.v1';
-  const PERSIST = ['use', 'system', 'envelope', 'grade', 'site', 'soil', 'adjacent', 'water', 'start', 'rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj', 'law'];
+  const PERSIST = ['use', 'system', 'envelope', 'grade', 'site', 'soil', 'adjacent', 'water', 'start', 'rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj', 'law', 'methods'];
 
   let S = Object.assign({}, A.DEFAULTS, { catMap: {}, ov: {} });
   let model = null, facts = null, res = null;
@@ -61,6 +61,7 @@
   }
   function syncLaw() {
     S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS, S.law || {});
+    if (!S.methods || typeof S.methods !== 'object') S.methods = {};
     document.querySelectorAll('[data-law]').forEach((el) => { const v = S.law[el.dataset.law]; if (el.type === 'checkbox') el.checked = !!v; else el.value = v == null ? '' : v; });
     lawVis();
   }
@@ -408,21 +409,93 @@
       '<h5 class="sub-h">출처</h5><ul class="srcs">' + src + '</ul></div></details>';
   }
 
-  // ───────── 03 시공·공정 ─────────
+  // ───────── 05 시공·공정 ─────────
+  const PART = [['prep', '준비기간', '가설 사무실·울타리, 측량, 자재·장비 조달. 비작업일을 따로 더하지 않음'], ['work', '작업일수', '실제로 일하는 날. 수량 ÷ 하루 작업량, 층당 골조 일수'],
+    ['hol', '토·일·공휴일', '주 5일 근무와 그 해의 공휴일(대체공휴일 포함)'], ['wthr', '기상 비작업일', '비·폭염·한파·눈·강풍으로 못 하는 날. 공휴일과 겹치는 날은 뺌'],
+    ['winter', '겨울철 능률 저하', '한중 콘크리트 보양으로 늦어지거나 멈춘 날'], ['close', '정리기간', '준공검사 준비, 인수, 청소. 비작업일을 따로 더하지 않음']];
+  const days = (x) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(Math.round(x)) + '일';
+  function methodCards() {
+    const P = res.d.plan, fx = res.fx || {};
+    let changed = 0;
+    const html = P.list.map((it) => {
+      const st = it.stage, e = fx[st.id] || {}, noTime = st.id === 'geo';
+      if (!it.auto) changed++;
+      const recO = it.opts.find((o) => o.id === it.rec.id);
+      const opt = (o) => '<option value="' + o.id + '"' + (o.id === it.id ? ' selected' : '') + '>' + esc(o.n) + (o.id === it.rec.id ? ' — 권장' : '') + '</option>';
+      const eff = (o) => (noTime ? '' : o.id === it.id ? '<span class="mth-eff">지금 고른 공법</span>' : '<span class="mth-eff">바꾸면 전체 기간 ' + days(e[o.id] || 0) + '</span>');
+      const card = (o) => {
+        const bad = it.badOf(o);
+        return '<div class="mth-opt' + (o.id === it.id ? ' is-cur' : '') + '"><div class="mth-opt-h"><b>' + esc(o.n) + '</b>' + (o.id === it.rec.id ? '<span class="tag is-rec">권장</span>' : '') + eff(o) + '</div>' +
+          '<p class="mth-d">' + esc(o.d) + '</p><div class="mth-pc"><div><h6>장점</h6><ul>' + o.pros.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div><div><h6>단점</h6><ul>' + o.cons.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div></div>' +
+          '<p class="mth-fit"><b>맞는 조건</b> ' + esc(o.fit) + '</p>' + (bad ? '<p class="mth-bad"><b>이 계획안에서는</b> ' + esc(bad) + '</p>' : '') + '</div>';
+      };
+      return '<section class="mth"><div class="mth-head"><span class="mth-phase">' + esc(st.phase) + '</span><h5>' + esc(st.name) + '</h5><span class="mth-ask">' + esc(st.ask) + '</span></div>' +
+        '<div class="mth-pick"><label class="sr" for="m-' + st.id + '">' + esc(st.name) + ' 공법</label><select id="m-' + st.id + '" data-mstage="' + st.id + '">' + it.opts.map(opt).join('') + '</select>' +
+        (it.auto ? '<span class="pill is-ok">권장 공법</span>' : '<span class="pill is-warn">권장과 다름</span>') + '</div>' +
+        '<p class="mth-why"><b>권장: ' + esc(recO.n) + '</b> ' + esc(it.rec.why) + '</p>' +
+        (it.bad ? '<p class="mth-bad"><b>고른 공법의 문제</b> ' + esc(it.bad) + '</p>' : '') +
+        (it.note ? '<p class="mth-note">' + esc(it.note) + '</p>' : '') +
+        '<details class="mth-more"><summary>선택지 ' + it.opts.length + '가지의 장단점 비교</summary>' + it.opts.map(card).join('') + '<p class="mth-src">장단점의 근거: ' + esc(st.src) + '</p></details></section>';
+    }).join('');
+    return '<div class="card"><h4>단계별 공법 고르기</h4><p class="cap" style="margin:0 0 10px">단계마다 쓸 수 있는 공법과 장단점입니다. 이 계획안의 조건으로 고른 권장 공법이 처음에 선택되어 있고, 다른 공법으로 바꾸면 공사 기간이 다시 계산됩니다. 공사비에 주는 영향은 아직 흙막이 벽에만 반영됩니다.</p>' + html +
+      (changed ? '<p style="margin-top:10px"><button type="button" class="btn" id="mReset">모두 권장 공법으로 되돌리기</button></p>' : '') + '</div>';
+  }
   function renderBuild() {
-    const sc = res.sc;
+    const sc = res.sc, p = sc.parts, T = {};
+    for (const t of sc.tasks) T[t.id] = t;
     const ym = (o) => o.y + '.' + String(o.m).padStart(2, '0');
-    const frame = sc.tasks.find((t) => t.id === 'frame'), earth = sc.tasks.find((t) => t.id === 'earth');
+    const non = p.hol + p.wthr + p.winter;
+    const how = { map: '지도에서 고른 위치에서 가장 가까운 관측 지점(' + f1(sc.wx.km) + ' km)', name: '고른 지역과 이름이 같은 관측 지점', sido: '고른 시·도의 대표 관측 지점', default: '지역을 고르지 않아 서울 기준' }[sc.wx.how];
+    const rows = PART.filter((x) => p[x[0]] > 0.5).map((x) => '<tr><th scope="row"><i class="sw" style="background:' + C.PARTC[x[0]] + '"></i>' + x[1] + '<div class="sub">' + x[2] + '</div></th><td class="num">' + int(p[x[0]]) + '일</td><td class="num">' + f1(p[x[0]] / sc.total * 100) + '%</td></tr>').join('');
+    const bench = sc.bench ? '국토교통부 가이드라인의 실적 기반 산식(지하·지상 층수, 연면적, 총공사비로 계산)으로는 약 ' + f1(sc.bench.months) + '개월이 나옵니다. 조달청이 관리한 공공 건축 110건의 실제 공사 기간은 이 식의 평균 69%였고, 그 비율을 적용하면 약 ' + f1(sc.bench.real) + '개월입니다.' + (S.use === 'apt' ? ' 다만 이 식은 아파트에는 맞지 않습니다.' : '') : '';
+    const calRows = sc.cal.map((c) => '<tr><th scope="row">' + c.y + '.' + String(c.m).padStart(2, '0') + '</th><td>' + C.PHASE[c.cls] + '</td><td class="num">' + c.wk + '</td><td class="num">' + c.hol + '</td><td class="num">' + f1(c.A) + '</td><td class="num">' + c.C + '</td><td class="num">' + (c.cls === 'prep' || c.cls === 'close' ? '—' : f1(c.N)) + '</td><td>' + esc(c.names.join(', ')) + '</td></tr>').join('');
     $('tab-build').innerHTML =
       '<p class="lead">' + leadFor(res.bd, ['시공하기', '시공할', '시공에']) + '</p>' +
       '<div class="tiles">' +
-      '<div class="tile"><small>전체 공기</small><b>' + f1(sc.months) + '개월</b><span>' + ym(sc.start) + ' → ' + ym(sc.end) + '</span></div>' +
-      '<div class="tile"><small>토공·기초</small><b>' + f1((sc.tasks.find((t) => t.id === 'found').end - earth.start) / A.DAY) + '개월</b><span>지하 ' + facts.nBelow + '개 층</span></div>' +
-      '<div class="tile"><small>지상 골조</small><b>' + f1((frame.end - frame.start) / A.DAY) + '개월</b><span>층당 약 ' + Math.round((frame.end - frame.start) / Math.max(1, facts.nAbove)) + '일</span></div>' +
-      '<div class="tile"><small>마감·준공</small><b>' + f1((sc.total - frame.end) / A.DAY) + '개월</b><span>골조 완료 뒤</span></div></div>' +
-      '<div class="card"><h4>공정표</h4>' + C.gantt(sc) + '<p class="cap">왼쪽 3D 화면 아래의 재생 단추를 누르면 이 순서대로 건물이 올라갑니다. 세로선이 현재 시점입니다. 휴일과 기상 비작업일을 12% 반영한 달력 기준입니다.</p></div>' +
-      checkCards(res.bd);
+      '<div class="tile"><small>전체 공사 기간</small><b>' + f1(sc.months) + '개월</b><span>' + ym(sc.start) + ' → ' + ym(sc.end) + ' · ' + int(sc.total) + '일</span></div>' +
+      '<div class="tile"><small>빠른 경우 ~ 늦은 경우</small><b>' + f1(sc.range.fast.months) + ' ~ ' + f1(sc.range.slow.months) + '</b><span>층당 골조 ' + f1(sc.cyc[0]) + ' ~ ' + f1(sc.cyc[2]) + ' 작업일</span></div>' +
+      '<div class="tile"><small>지상 골조</small><b>' + f1((T.frame.end - T.frame.start) / A.DAY) + '개월</b><span>층당 작업 ' + f1(sc.cyc[1]) + '일 · 달력 ' + f1(sc.perFloor) + '일</span></div>' +
+      '<div class="tile"><small>일하지 못하는 날</small><b>' + int(non) + '일</b><span>전체의 ' + Math.round(non / sc.total * 100) + '% · ' + esc(sc.wx.name) + ' 기준</span></div></div>' +
+      '<div class="card"><h4>공사 기간은 이렇게 구성됩니다</h4>' + C.parts(sc) +
+      '<div class="tblwrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>구성</th><th class="num">일수</th><th class="num">비중</th></tr></thead><tbody>' + rows + '</tbody><tfoot><tr><th scope="row">전체</th><td class="num">' + int(sc.total) + '일</td><td class="num">100%</td></tr></tfoot></table></div>' +
+      '<p class="cap">국토교통부 「공공 건설공사의 공사기간 산정기준」의 틀(준비기간 + 작업일수 + 비작업일수 + 정리기간)로 계산했습니다. 빠른 경우와 늦은 경우는 층당 골조 작업일수만 바꿔 본 값입니다. ' + bench + '</p></div>' +
+      '<div class="card"><h4>달마다 일하지 못하는 날</h4>' + C.nonwork(sc) +
+      '<p class="cap">' + esc(sc.wx.name) + ' 관측 지점의 평년값(1991~2020)입니다. ' + how + '. 그 달의 주된 공종에 따라 세는 기상이 다릅니다: 토공·기초는 비·폭염·한파·눈, 골조는 여기에 강풍, 실내 마감은 기상의 영향을 받지 않는 것으로 보았습니다. 준비기간과 정리기간에는 비작업일을 따로 더하지 않습니다.</p>' +
+      '<details class="fold" style="margin-top:10px"><summary>달별 표로 보기</summary><div class="tblwrap" style="border:0;max-height:300px;overflow:auto"><table class="tbl"><thead><tr><th>월</th><th>주된 공종</th><th class="num">토·일</th><th class="num">평일 공휴일</th><th class="num">기상</th><th class="num">겹침</th><th class="num">비작업일</th><th>공휴일</th></tr></thead><tbody>' + calRows + '</tbody></table></div></details></div>' +
+      methodCards() +
+      '<div class="card"><h4>공정표</h4>' + C.gantt(sc) + '<p class="cap">왼쪽 3D 화면 아래의 재생 단추를 누르면 이 순서대로 건물이 올라갑니다. 세로선이 현재 시점입니다. 막대 길이는 비작업일을 포함한 달력 기준입니다.</p></div>' +
+      checkCards(res.bd) + buildBasis();
     updateTimeline();
+  }
+  function buildBasis() {
+    const sc = res.sc, sys = D.SYSTEMS.find((u) => u.id === S.system);
+    const li = (a) => '<ul class="srcs">' + a.map((x) => '<li>' + x + '</li>').join('') + '</ul>';
+    return '<details class="fold" style="margin-top:14px"><summary>공사 기간 계산의 근거와 가정값</summary><div style="padding:12px 14px">' +
+      '<h5 class="sub-h" style="margin-top:0">기준에서 가져온 것</h5>' + li([
+        '「공공 건설공사의 공사기간 산정기준」(국토교통부고시 제2024-1021호, 2025. 1. 6. 시행): 공사기간 = 준비기간 + 비작업일수 + 작업일수 + 정리기간(제6조), 비작업일수 = 법정공휴일 + 기상 비작업일 − 중복일수(제8조), 공휴일은 착수 예정일 기준(제9조), 작업일수는 실적·경험치로 산출하고 하루 8시간·주 40시간(제11조)',
+        '가이드라인의 중복일수 식: 기상 비작업일 × 공휴일 수 ÷ 그 달의 날수(반올림). 정리기간은 준공 전 1개월 범위',
+        '공휴일: 「관공서의 공휴일에 관한 규정」의 공휴일과 대체공휴일, 그리고 근로자의 날(5월 1일). 선거일과 임시공휴일은 넣지 않았습니다',
+        '한중 콘크리트: 하루 평균 기온 4℃ 이하가 예상될 때 적용(콘크리트 표준시방서). 평년값의 "5℃ 미만 일수"가 보름 이상인 달로 가렸습니다(이 지역은 ' + esc(sc.coldLabel) + ')'
+      ]) +
+      '<h5 class="sub-h">자료에서 가져온 것</h5>' + li([
+        '기상: 기상청 기후평년값(1991~2020) 월별 계급별 일수, 98개 지점. 비 = 일강수량 10 mm 이상, 폭염 = 일최고 33℃ 이상, 한파 = 일최저 −12℃ 이하, 눈 = 신적설 1 cm 이상. 이 네 가지 문턱값은 논문에 인용된 한국토지주택공사의 비작업일 기준과 같습니다. 강풍 = 일최대풍속 13.9 m/s 이상',
+        '층당 골조 작업일수(' + esc(sys.short) + ' ' + sc.cycBase.join(' / ') + '일 · ' + sc.cycSrc + '): 벽식 8일·무량판 7일·라멘 8~10일은 콘크리트학회지(2008)의 25층 공동주택 예측값(9·7·8일)과 중층 아파트 6~8일(2007 논문), 현장 실측(2010)에서 잡았습니다',
+        '거푸집: 유로폼이 알루미늄폼보다 층당 약 25% 더 걸린다는 비율은 4개 현장 실측(알루미늄폼 평균 11.2일, 유로폼 14.0일)에서 가져왔습니다',
+        '실적 기반 산식과 공공 건축 110건의 실제 공기 비율(69%): 한국건설관리학회 논문집(2021)'
+      ]) +
+      '<h5 class="sub-h">근거 자료 없이 정한 가정값</h5>' + li([
+        '준비기간 ' + sc.prepDays + '일(기본 45일, 도심 +15일, 연면적 5만㎡ 초과 +15일, 소규모 30일)과 정리기간 ' + sc.closeDays + '일',
+        '하루 작업량: 흙막이 벽 35~150 ㎡/일(공법별), 굴착 600 ㎥/일·조, 버팀 1단에 5~6일, PHC 말뚝 10본/일·대, 기초판·지하층 골조의 층당 일수',
+        '공법별 배율: 데크플레이트·테이블폼·자동 상승 거푸집의 층당 일수 배율, 러핑형 크레인 +5%, 외장·마감 방식의 배율, 겨울철 보양 시 능률 20% 저하, 타워크레인 설치 8~9일·해체 6~7일',
+        '벽식·무량판·라멘 밖의 구조 형식(철골, SRC, PC, 모듈러 등)의 층당 일수',
+        '기초·말뚝, 양중, 외장·마감 공법의 장단점은 일반 시공 문헌 수준으로 정리했고 개별 출처를 대조하지 못했습니다'
+      ]) +
+      '<h5 class="sub-h">넣지 않은 것</h5>' + li([
+        '산정기준은 최근 5년 또는 10년 기상 통계를 쓰도록 하지만 30년 평년값을 썼습니다. 최근 늘어난 폭염이 덜 반영됩니다',
+        '평년값에 풍속 10 m/s 계급이 없어 13.9 m/s 이상인 날만 세었습니다(타워크레인 작업 제한은 순간풍속 10~15 m/s라 실제보다 적게 잡힘). 미세먼지, 비 온 다음 날의 토공 중지도 넣지 않았습니다',
+        '신적설 자료는 20개 지점에만 있어, 없는 지점은 80 km 안의 가까운 지점 값을 쓰고 그마저 없으면 0으로 두었습니다' + (sc.wx.snow ? '' : '(이 지점은 눈을 세지 못했습니다)'),
+        '인허가·민원·설계 변경·자재 수급으로 인한 지연, 공사 중지 기간'
+      ]) + '</div></details>';
   }
 
   // ───────── 04 공사비 ─────────
@@ -609,6 +682,15 @@
       save();
       recompute(id === 'use' ? 'view' : 'none');
     });
+    $('tab-build').addEventListener('change', (e) => {
+      const st = e.target.getAttribute && e.target.getAttribute('data-mstage');
+      if (!st || !res) return;
+      const it = res.d.plan[st];
+      S.methods[st] = it && e.target.value === it.rec.id ? 'auto' : e.target.value;
+      save(); recompute('none');
+      const el = $('m-' + st); if (el) el.focus();
+    });
+    $('tab-build').addEventListener('click', (e) => { if (e.target.id === 'mReset') { S.methods = {}; save(); recompute('none'); } });
     const onLaw = debounce(() => {
       const ord0 = S.law.ord;
       document.querySelectorAll('[data-law]').forEach((el) => { S.law[el.dataset.law] = el.type === 'checkbox' ? el.checked : el.value; });
