@@ -221,7 +221,7 @@
 
   // 직접비에서 총공사비까지
   C.waterfall = function (co) {
-    const rows = [['직접비', co.direct, 'base'], ['가설·공통비', co.common, 'add'], ['일반관리비·이윤', co.oh, 'add'], ['예비비', co.cont, 'add'], ['물가상승', co.esc, 'add'], ['총공사비', co.total, 'total']];
+    const rows = [['직접비', co.direct, 'base'], ['가설·공통비', co.common, 'add'], ['일반관리비·이윤', co.oh, 'add'], ['예비비', co.cont, 'add'], ['물가상승', co.esc, 'add']].concat(co.fee > 0 ? [['설계비·감리비', co.fee, 'add']] : [], co.vat > 0 ? [['부가가치세', co.vat, 'add']] : [], [['총공사비', co.total, 'total']]);
     const x0 = 112, x1 = 512, rh = 26;
     const X = (v) => x0 + (x1 - x0) * v / co.total;
     let run = 0, out = '';
@@ -298,11 +298,11 @@
     for (const p of [0, 0.5, 1]) out += '<line x1="' + x0 + '" y1="' + Y(p) + '" x2="' + x1 + '" y2="' + Y(p) + '" class="grid"/><text x="' + (x0 - 6) + '" y="' + (Y(p) + 4) + '" text-anchor="end">' + (p * 100) + '%</text>';
     let d = 'M' + x0 + ' ' + y0;
     const pts = [];
-    co.cum.forEach((c, i) => { const x = X(i + 1), y = Y(c / co.total); d += ' L' + x.toFixed(1) + ' ' + y.toFixed(1); pts.push([x, y]); });
+    co.cum.forEach((c, i) => { const x = X(i + 1), y = Y(c / co.build); d += ' L' + x.toFixed(1) + ' ' + y.toFixed(1); pts.push([x, y]); });
     out += '<path d="' + d + ' L' + x1 + ' ' + y0 + ' Z" fill="var(--accent-soft)"/><path d="' + d + '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>';
     co.cum.forEach((c, i) => { out += '<rect x="' + X(i).toFixed(1) + '" y="' + y1 + '" width="' + ((x1 - x0) / M).toFixed(1) + '" height="' + (y0 - y1) + '" fill="transparent" data-tip="' + esc(co.monthly[i].label + '\n누계 ' + C.won(c) + ' · ' + f1(c / co.total * 100) + '%') + '"/>'; });
     if (co.half >= 0) {
-      const hx = X(co.half + 1), hy = Y(co.cum[co.half] / co.total);
+      const hx = X(co.half + 1), hy = Y(co.cum[co.half] / co.build);
       out += '<circle cx="' + hx.toFixed(1) + '" cy="' + hy.toFixed(1) + '" r="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/><text x="' + (hx + 8).toFixed(1) + '" y="' + (hy + 14).toFixed(1) + '" class="strong">절반 집행 ' + co.monthly[co.half].label + '</text>';
     }
     const e = pts[pts.length - 1];

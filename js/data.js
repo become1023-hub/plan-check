@@ -20,15 +20,15 @@
     { id: 'hotel', grp: 'city', name: '호텔·리조트', fh: 3.4, ceil: 2.5, mep: 0.35, ff: 0.08, span: 8.0, sys: 'rcwall', env: 'stone', fin: 88, mech: 58, elec: 40, special: 10, finF: 1.25, comm: 45, elevPer: 3000, bench: [380, 620] },
     { id: 'museum', grp: 'civic', name: '박물관·미술관', fh: 6.0, ceil: 4.0, mep: 0.7, ff: 0.1, span: 12.0, sys: 'rcframe', env: 'stone', fin: 76, mech: 65, elec: 48, special: 25, finF: 1.3, comm: 60, elevPer: 5000, bench: [420, 700] },
     { id: 'hall', grp: 'civic', name: '공연장·아레나', fh: 6.0, ceil: 4.5, mep: 0.9, ff: 0.1, span: 25.0, sys: 'truss', env: 'metal', fin: 82, mech: 65, elec: 55, special: 60, finF: 1.35, comm: 75, elevPer: 5000, bench: [480, 850] },
-    { id: 'hospital', grp: 'civic', name: '종합병원', fh: 4.3, ceil: 2.6, mep: 0.75, ff: 0.08, span: 8.4, sys: 'rcframe', env: 'metal', fin: 66, mech: 95, elec: 62, special: 30, finF: 1.35, comm: 90, elevPer: 2500, bench: [450, 700] },
-    { id: 'lab', grp: 'tech', name: 'R&D 캠퍼스', fh: 4.5, ceil: 2.7, mep: 0.8, ff: 0.1, span: 9.0, sys: 'rcframe', env: 'metal', fin: 55, mech: 85, elec: 55, special: 20, finF: 1.2, comm: 75, elevPer: 4000, bench: [420, 680] },
+    { id: 'hospital', grp: 'civic', name: '종합병원', fh: 4.3, ceil: 2.6, mep: 0.75, ff: 0.08, span: 8.4, sys: 'rcframe', env: 'metal', fin: 62, mech: 90, elec: 62, special: 30, finF: 1.35, comm: 90, elevPer: 2500, bench: [450, 700] },
+    { id: 'lab', grp: 'tech', name: 'R&D 캠퍼스', fh: 4.5, ceil: 2.7, mep: 0.8, ff: 0.1, span: 9.0, sys: 'rcframe', env: 'metal', fin: 55, mech: 72, elec: 55, special: 15, finF: 1.2, comm: 75, elevPer: 4000, bench: [420, 680] },
     { id: 'fab', grp: 'tech', name: '반도체 팹', fh: 8.0, ceil: 4.5, mep: 2.2, ff: 0.6, span: 12.0, sys: 'truss', env: 'metal', fin: 40, mech: 260, elec: 140, special: 120, finF: 1.5, comm: 120, elevPer: 8000, bench: [900, 2000] },
     { id: 'datacenter', grp: 'infra', name: '데이터센터', fh: 6.0, ceil: 3.6, mep: 1.2, ff: 0.6, span: 10.0, sys: 'pc', env: 'metal', fin: 30, mech: 330, elec: 420, special: 40, finF: 1.4, comm: 120, elevPer: 8000, bench: [1100, 2400] },
     { id: 'logistics', grp: 'infra', name: '물류센터', fh: 10.0, ceil: 8.5, mep: 0.5, ff: 0.05, span: 11.0, sys: 'pc', env: 'sandwich', fin: 14, mech: 20, elec: 16, special: 6, finF: 0.7, comm: 30, elevPer: 15000, bench: [150, 260] },
-    { id: 'school', grp: 'etc', name: '학교', fh: 3.9, ceil: 2.7, mep: 0.4, ff: 0.08, span: 8.1, sys: 'rcframe', env: 'brick', fin: 46, mech: 34, elec: 28, special: 4, finF: 0.95, comm: 30, elevPer: 6000, bench: [270, 380] },
-    { id: 'library', grp: 'etc', name: '도서관', fh: 4.5, ceil: 3.0, mep: 0.5, ff: 0.08, span: 8.4, sys: 'rcframe', env: 'metal', fin: 58, mech: 45, elec: 36, special: 8, finF: 1.1, comm: 30, elevPer: 5000, bench: [330, 480] },
+    { id: 'school', grp: 'etc', name: '학교', fh: 3.9, ceil: 2.7, mep: 0.4, ff: 0.08, span: 8.1, sys: 'rcframe', env: 'brick', fin: 52, mech: 42, elec: 33, special: 4, finF: 0.95, comm: 30, elevPer: 6000, bench: [270, 380] },
+    { id: 'library', grp: 'etc', name: '도서관', fh: 4.5, ceil: 3.0, mep: 0.5, ff: 0.08, span: 8.4, sys: 'rcframe', env: 'metal', fin: 68, mech: 55, elec: 42, special: 13, finF: 1.1, comm: 30, elevPer: 5000, bench: [330, 480] },
     { id: 'house', grp: 'etc', name: '다세대·소규모 주거', fh: 2.9, ceil: 2.3, mep: 0.12, ff: 0.12, span: 5.0, sys: 'rcframe', env: 'brick', fin: 60, mech: 26, elec: 18, special: 0, finF: 0.9, comm: 20, elevPer: 2500, bench: [220, 330] },
-    { id: 'gym', grp: 'etc', name: '체육관·수영장', fh: 9.0, ceil: 7.0, mep: 0.6, ff: 0.1, span: 35.0, sys: 'truss', env: 'metal', fin: 45, mech: 45, elec: 30, special: 15, finF: 1.0, comm: 45, elevPer: 8000, bench: [320, 520] },
+    { id: 'gym', grp: 'etc', name: '체육관·수영장', fh: 9.0, ceil: 7.0, mep: 0.6, ff: 0.1, span: 35.0, sys: 'truss', env: 'metal', fin: 55, mech: 55, elec: 30, special: 21, finF: 1.0, comm: 45, elevPer: 8000, bench: [320, 520] },
     { id: 'religion', grp: 'etc', name: '종교·문화집회', fh: 5.0, ceil: 3.5, mep: 0.5, ff: 0.08, span: 18.0, sys: 'steel', env: 'brick', fin: 60, mech: 40, elec: 30, special: 10, finF: 1.1, comm: 30, elevPer: 5000, bench: [300, 520] },
     { id: 'factory', grp: 'etc', name: '일반 공장', fh: 8.0, ceil: 6.0, mep: 0.8, ff: 0.05, span: 15.0, sys: 'steel', env: 'sandwich', fin: 22, mech: 35, elec: 35, special: 10, finF: 0.75, comm: 45, elevPer: 12000, bench: [180, 320] },
     // 아래 6개 용도는 공개된 기준 자료가 거의 없어 층고·스팬·단가·하중을 가정값으로 정했다(asm). 대표 구조는 레퍼런스 사이트의 용도별 대표 구조를 따랐다.
@@ -66,7 +66,7 @@
     },
     {
       id: 'flat', name: '무량판 (플랫 플레이트)', short: '무량판', mat: 'rc', wet: true,
-      ecoLo: 6, ecoHi: 9, maxSpan: 10.5, ecoFloors: 35, maxFloors: 50, beam: 0, slab: 30, slabMin: 0.23, w: 12.5, cost: 60, cycle: 11, cantOk: 2.0, cantMax: 3.5,
+      ecoLo: 6, ecoHi: 9, maxSpan: 10.5, ecoFloors: 35, maxFloors: 50, beam: 0, slab: 30, slabMin: 0.23, w: 12.5, cost: 66, cycle: 11, cantOk: 2.0, cantMax: 3.5,
       kds: { h: 60, what: '코어를 이루는 철근콘크리트 보통전단벽', fix: '코어 벽을 특수전단벽 상세로 설계' },
       fit: ['apt', 'office', 'retail', 'hotel', 'house'], avoid: { fab: '장비 하중이 크고 스팬이 길어 슬래브가 지나치게 두꺼워집니다.', datacenter: '바닥 하중이 커서 기둥 둘레 뚫림 전단이 불리합니다.', logistics: '바닥 하중과 스팬이 커서 보가 있는 형식이 유리합니다.' },
       trade: '기둥 둘레 전단 보강을 빠뜨리면 위험하고, 횡력은 코어 벽이 따로 받아야 합니다.',
@@ -81,14 +81,14 @@
     },
     {
       id: 'src', name: '철골철근콘크리트(SRC)조', short: 'SRC조', mat: 'src', wet: true, incl: true,
-      ecoLo: 8, ecoHi: 14, maxSpan: 18, ecoFloors: 60, maxFloors: 90, beam: 16, slab: 0, slabMin: 0.15, w: 11.5, cost: 96, cycle: 15, cantOk: 3.5, cantMax: 8,
+      ecoLo: 8, ecoHi: 14, maxSpan: 18, ecoFloors: 60, maxFloors: 90, beam: 16, slab: 0, slabMin: 0.15, w: 11.5, cost: 90, cycle: 15, cantOk: 3.5, cantMax: 8,
       fit: ['office', 'hotel', 'hospital', 'fab', 'datacenter', 'retail', 'museum', 'mixed'],
       trade: '철골과 철근이 만나는 접합부 시공이 복잡하고 공기가 깁니다.',
       memo: '철골 둘레에 철근콘크리트를 입힌 형식. 큰 하중과 긴 스팬에 씀', basis: { span: '가정', depth: '가정', floors: '가정' }
     },
     {
       id: 'steel', name: '철골조 + 데크', short: '철골', mat: 'steel', wet: false, incl: true,
-      ecoLo: 8, ecoHi: 15, maxSpan: 20, ecoFloors: 30, maxFloors: 60, beam: 21, slab: 0, slabMin: 0.15, w: 9, cost: 86, cycle: 9, cantOk: 3.5, cantMax: 8,
+      ecoLo: 8, ecoHi: 15, maxSpan: 20, ecoFloors: 30, maxFloors: 60, beam: 21, slab: 0, slabMin: 0.15, w: 9, cost: 90, cycle: 9, cantOk: 3.5, cantMax: 8,
       fit: ['office', 'retail', 'factory', 'logistics', 'religion', 'gym', 'lab', 'school', 'museum', 'library', 'chem', 'power', 'battery'],
       avoid: { apt: '철골 바닥은 가볍고 잘 울려 주거에서는 층간 소음과 진동을 잡기 어렵습니다.', house: '철골 바닥은 가볍고 잘 울려 주거에서는 층간 소음과 진동을 잡기 어렵습니다.', hotel: '객실 사이 소음·진동 차단이 불리합니다.', hospital: '진동에 민감한 의료 장비와 병실에 불리합니다.' },
       trade: '내화 피복과 바닥 진동 검토가 필요하고 강재 가격 변동에 민감합니다.',
@@ -194,7 +194,11 @@
   ];
 
   const UNIT = {
-    retain: { none: 0, hpile: 30, sheet: 36, pip: 40, cip: 48, scw: 44, slurry: 105 }, // 흙막이 벽면적당(지보공 포함). sheet·pip·scw는 임시값
+    // 흙막이: 벽면적당 벽 자체 + 버팀 1단마다. 조달청 자료의 흙막이 직접비(지하 1층 38·2층 64·3층 이상 79만원/㎡, 2025 가격)에 맞춘 값
+    retWall: { none: 0, slope: 0, hpile: 24, sheet: 30, pip: 36, cip: 44, scw: 40, slurry: 98 },
+    retSup: { self: 0, strut: 7, anchor: 8, raker: 5, topdown: 0 },
+    tdCol: 6,            // 탑다운 선기초 기둥: 기초 면적당(가정)
+    improve: 12,         // 지반 개량: 기초 면적당(가정)
     shallowExc: 3.0,     // 지하층 없을 때 건축면적당 터파기·되메우기
     matConc: 40,         // 매트 기초 콘크리트(철근·거푸집 포함) ㎥당
     spread: 9,           // 독립·줄기초 건축면적당
@@ -292,7 +296,28 @@
   // 압연 H형강 보 계열(춤 × 폭 × 웨브 × 플랜지, mm). 단면 성질은 치수에서 직접 계산한다(교재 3장).
   const HBEAMS = [[200, 100, 5.5, 8], [250, 125, 6, 9], [300, 150, 6.5, 9], [350, 175, 7, 11], [400, 200, 8, 13], [450, 200, 9, 14], [500, 200, 10, 16], [600, 200, 11, 17], [700, 300, 13, 24], [800, 300, 14, 26], [900, 300, 16, 28]];
 
-  const api = { USE_GROUPS, USES, USES_PENDING, SYSTEMS, SOURCES, ENVELOPES, SOILS, SITES, GRADES, UNIT, CATS, PRICE_BASE: '2026-12', BOOK, MATERIALS, LIVE, DEAD, LIMITS, SEISMIC, HBEAMS };
+  // ───────── 공사비 기준 자료 ─────────
+  // pub: 조달청 「공공건축물공사비정보」(공공데이터포털, 2026-08-06판)의 2015~2025년 발주 1,226건을 회귀한 연도 지수로 2025년 가격에 맞춘
+  //      유형별 ㎡당 총공사비 [P25, 중앙, P75] (만원, 부가세·관급자재 포함), 건수, 유형 이름
+  const COSTREF = {
+    k2526: 1.055, // 2025 → 2026년 말: 건설공사비지수 전년 동월 대비 +5.4%(2026.10), +6.0%(2026.8)
+    pub: {
+      office: [[320, 354, 398], 203, '일반 청사'], school: [[262, 290, 316], 201, '초·중·고'], library: [[333, 378, 410], 27, '도서관'],
+      gym: [[402, 445, 504], 50, '체육시설'], museum: [[366, 418, 464], 53, '전시시설'], lab: [[330, 367, 397], 69, '일반 연구소'],
+      hospital: [[378, 401, 436], 16, '대형 의료시설'], factory: [[255, 288, 320], 22, '공장']
+    },
+    // 공동주택: 기본형건축비(국토교통부 고시 제2026-488호, 2026. 9. 15., 16~25층·전용 60~85㎡, 부가세 포함), 정비사업 전국 평균(주거환경연구원, 2025년 3.3㎡당 807.7만원)
+    apt: { base: 232.8, baseB: 123.3, redev: 244.3 },
+    // 시·도별 차이(%): 위 회귀에서 유형·연도·규모·구조를 같게 놓았을 때 전국 평균과의 차이. 서울·부산·경남·대전만 통계적으로 뚜렷함
+    region: { 서울: 4.4, 부산: 5.9, 대구: 0.0, 인천: -3.9, 광주: -6.2, 대전: -9.1, 울산: -3.3, 세종: -0.3, 경기: -1.4, 강원: 2.1, 충북: -2.3, 충남: -0.1, 전북: 0.1, 전남: 2.7, 경북: 0.6, 경남: 3.9, 제주: -0.2 },
+    regionMax: 5, // 기본형건축비의 지역 조정 범위(95~105%)를 한계로 씀
+    index: { 2015: 60.1, 2016: 59.7, 2017: 61.3, 2018: 67.1, 2019: 68.2, 2020: 70.3, 2021: 74.6, 2022: 81.5, 2023: 93.8, 2024: 98.4, 2025: 100 },
+    mult: 1.384, share: { arch: 57.5, mech: 12.6, elec: 12.1, comm: 4.9, fire: 3.6, civil: 5.2, land: 1.6 },
+    days: { a: 4.348, g: 0.192, na: 0.0235, nb: 0.0915, y: 0.0273 }, // 계약 공사일수 회귀(1,223건)
+    fee: { design: 4.5, sup: 2.5 } // 설계비·감리비 요율(공사비 대비 %, 가정)
+  };
+
+  const api = { COSTREF, USE_GROUPS, USES, USES_PENDING, SYSTEMS, SOURCES, ENVELOPES, SOILS, SITES, GRADES, UNIT, CATS, PRICE_BASE: '2026-12', BOOK, MATERIALS, LIVE, DEAD, LIMITS, SEISMIC, HBEAMS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BimData = api;
 })(typeof self !== 'undefined' ? self : this);

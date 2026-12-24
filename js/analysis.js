@@ -30,7 +30,7 @@
   const DEFAULTS = {
     use: 'office', system: 'rcframe', envelope: 'metal', grade: 'std', site: 'city', soil: 'normal',
     adjacent: false, water: false, start: '2027-03',
-    rFix: 4, rMon: 0.22, rOH: 9, rCont: 7, rEsc: 3, adj: 0,
+    rFix: 6, rMon: 0.3, rOH: 11, rCont: 7, rEsc: 4, adj: 0, vat: false, fee: false, region: 'none',
     catMap: {}, ov: {}, methods: {}, law: Object.assign({}, LW.DEFAULTS, ST.DEFAULTS)
   };
 
@@ -374,10 +374,13 @@
   const shortName = (n) => String(n).split('(')[0].trim();
   // 국토교통부 가이드라인의 실적 기반 산식(일반 건축, 아파트·체육시설 제외): 제14조의 실적 공기 비교용
   function benchDays(f, s, co) {
-    const C = co.total / 10000, A = (f.gfaA + f.gfaB) / 100;
+    const C = co.build / 10000, A = (f.gfaA + f.gfaB) / 100;
     if (!(C > 1) || !(A > 1)) return null;
     const y = -68.550 + 18.192 * f.nBelow + 12.079 * f.nAbove - 5.25 * Math.log(A) + 167.632 * Math.log(C);
-    return y > 0 ? { days: y, months: y / DAY, real: y * 0.692 / DAY } : null;
+    const q = D.COSTREF.days, yr = Math.min(2025, Math.max(2015, parseYM(s.start).y));
+    const pub = Math.exp(q.a + q.g * Math.log(f.gfaA + f.gfaB) + q.na * f.nAbove + q.nb * f.nBelow + q.y * (yr - 2020));
+    const inRange = f.nAbove <= 15 && f.nBelow <= 3 && f.gfaA + f.gfaB <= 50000;
+    return y > 0 ? { days: y, months: y / DAY, real: y * 0.692 / DAY, pub: inRange ? pub / DAY : 0 } : null;
   }
 
   function schedule(f, s, d, o) {
@@ -567,16 +570,16 @@
     return sc;
   }
 
-  // 공법을 하나씩 바꿨을 때 전체 기간이 며칠 달라지는지
+  // 공법을 하나씩 바꿨을 때 전체 기간(일)과 총공사비(만원)가 얼마나 달라지는지
   function methodEffects(f, s, base) {
     const fx = {};
     for (const it of base.d.plan.list) {
       fx[it.stage.id] = {};
       for (const op of it.opts) {
-        if (op.id === it.id) { fx[it.stage.id][op.id] = 0; continue; }
+        if (op.id === it.id) { fx[it.stage.id][op.id] = { d: 0, c: 0 }; continue; }
         const s2 = Object.assign({}, s, { methods: Object.assign({}, s.methods, { [it.stage.id]: op.id }) });
-        const d2 = derive(f, s2);
-        fx[it.stage.id][op.id] = schedule(f, s2, d2, { band: 1 }).total - base.sc.total;
+        const d2 = derive(f, s2), sc2 = schedule(f, s2, d2, { band: 1 });
+        fx[it.stage.id][op.id] = { d: sc2.total - base.sc.total, c: cost(f, s2, d2, sc2).total - base.co.total };
       }
     }
     return fx;
@@ -680,23 +683,48 @@
     { id: 'ground', name: '토공·기초' }, { id: 'frame', name: '골조' }, { id: 'env', name: '외장·지붕' },
     { id: 'mep', name: '기계·전기 설비' }, { id: 'fin', name: '내부 마감' }, { id: 'etc', name: '특수 설비·조경' }
   ];
+  const SIDO = [['서울', '서울'], ['부산', '부산'], ['대구', '대구'], ['인천', '인천'], ['광주', '광주'], ['대전', '대전'], ['울산', '울산'], ['세종', '세종'], ['경기', '경기'], ['강원', '강원'],
+    ['충청북', '충북'], ['충북', '충북'], ['충청남', '충남'], ['충남', '충남'], ['전북', '전북'], ['전라북', '전북'], ['전남', '전남'], ['전라남', '전남'], ['경상북', '경북'], ['경북', '경북'], ['경상남', '경남'], ['경남', '경남'], ['제주', '제주']];
+  // 고른 지역의 시·도와 공사비 차이(%). 지역을 모르면 null
+  function regionOf(s) {
+    const L = s.law || {}, R = L.ord ? OD.get(L.ord) : null;
+    const txt = (R && R.sido) || (L.map && (L.map.addr || L.map.name)) || '';
+    const hit = SIDO.find((x) => String(txt).indexOf(x[0]) >= 0);
+    if (!hit) return null;
+    const raw = D.COSTREF.region[hit[1]], mx = D.COSTREF.regionMax;
+    return { sido: hit[1], raw, pct: clamp(raw, -mx, mx) };
+  }
   function cost(f, s, d, sc) {
     const { use, sys, soil, env, grade } = ctx(f, s);
-    const U = D.UNIT;
+    const U = D.UNIT, P = d.plan;
     const A = f.gfaA, B = f.gfaB, sp = d.sp;
-    const adj = 1 + (s.adj || 0) / 100;
+    // 규모 보정: 조달청 자료에서 연면적이 2배면 ㎡당 공사비가 약 6% 낮음(계수 −0.093). 모델이 이미 일부 반영하므로 −0.05만 적용
+    const scaleF = clamp(Math.pow(Math.max(A + B, 300) / 8000, -0.05), 0.92, 1.12);
+    const reg = regionOf(s), regionF = s.region === 'on' && reg ? 1 + reg.pct / 100 : 1;
+    const adj = (1 + (s.adj || 0) / 100) * scaleF * regionF;
     const lines = [];
     const add = (id, name, grp, task, amt, note) => lines.push({ id, name, grp, task, amt: amt * adj, note });
-    // 토공·흙막이
+    // 토공·흙막이: 벽 + 버팀 단수
     let earth;
+    const wl = P.wall ? P.wall.id : 'none', sup0 = P.support ? P.support.id : 'self', sup = sup0 === 'topdown' && !d.topdown ? 'strut' : sup0;
+    const tiers = sup === 'self' || sup === 'topdown' ? 0 : Math.ceil(Math.max(0, d.depth - 2) / 3);
+    const retUnit = (U.retWall[wl] || 0) + (U.retSup[sup] || 0) * tiers;
     if (f.nBelow > 0) {
-      earth = f.fpB * d.depth * soil.excav + d.retainArea * (U.retain[d.retaining] || U.retain.cip);
+      earth = f.fpB * d.depth * soil.excav * (wl === 'slope' ? 1.35 : 1) * (d.topdown ? 1.25 : 1) + d.retainArea * retUnit + (d.topdown ? d.baseArea * U.tdCol : 0);
       if (s.water) earth *= 1.08;
     } else earth = f.fpA * U.shallowExc * (soil.rock ? 1.6 : 1);
-    add('earth', '토공·흙막이', 'ground', 'earth', earth, f.nBelow > 0 ? '굴착 ' + int(f.fpB * d.depth) + ' ㎥' : '얕은 터파기');
-    let fnd = d.foundType === 'spread' ? d.baseArea * U.spread : d.baseArea * d.matT * U.matConc;
-    if (d.foundType === 'pile') fnd += d.piles * U.pileEach;
-    add('found', '기초', 'ground', 'found', fnd, d.foundType === 'pile' ? '말뚝 ' + int(d.piles) + '본 + 기초판' : d.foundType === 'mat' ? '매트 두께 ' + r1(d.matT) + ' m' : '독립·줄기초');
+    add('earth', '토공·흙막이', 'ground', 'earth', earth, f.nBelow > 0 ? '굴착 ' + int(f.fpB * d.depth) + ' ㎥' + (retUnit ? ' · 흙막이 ' + int(d.retainArea) + ' ㎡ × ' + retUnit + '만원' : '') : '얕은 터파기');
+    const fm = P.found.id;
+    let fnd = d.foundType === 'spread' && fm !== 'mat' ? d.baseArea * U.spread : d.baseArea * d.matT * U.matConc;
+    let fNote = d.foundType === 'mat' || fm === 'mat' ? '매트 두께 ' + r1(d.matT) + ' m' : '독립·줄기초';
+    if (d.foundType === 'pile') {
+      if (fm === 'improve') { fnd += d.baseArea * U.improve; fNote = '지반 개량 ' + int(d.baseArea) + ' ㎡ + 기초판'; }
+      else {
+        const o = P.found.opt, n = Math.ceil(d.piles / (o.capF || 1)), each = U.pileEach * (o.capF || 1) * (fm === 'castpile' ? 1.25 : fm === 'steelpile' ? 1.35 : 1);
+        fnd += n * each; fNote = o.n.split('(')[0] + ' ' + int(n) + '본 + 기초판';
+      }
+    }
+    add('found', '기초', 'ground', 'found', fnd, fNote);
     // 골조
     const spanEff = 0.7 * sp.typ + 0.3 * sp.max;
     const fac = {
@@ -709,13 +737,25 @@
       rep: f.nAbove >= 5 ? 1 + (sys.wet ? 0.06 : 0.02) * (1 - f.rep) : 1
     };
     const fAll = fac.span * fac.height * fac.fh * fac.irr * fac.transfer * fac.cant * fac.rep;
-    add('frameA', '지상 골조', 'frame', 'frame', A * sys.cost * fAll, sys.short + ' ' + sys.cost + '만원/㎡ × 할증 ' + r2(fAll) + (sys.prov ? ' · 임시 단가' : ''));
+    // 거푸집: 구조체 공사비의 약 35%가 거푸집이고(문헌 30~40%), 알루미늄폼이 유로폼보다 층당 비용이 약 22% 적다는 실측에서 ±8%. 나머지는 가정
+    const FORMC = { euro: 1.08, alform: 1.0, table: 0.98, deck: 1.11, acs: 1.12, slip: 1.1 };
+    const FORMB = { rcwall: 'alform', flat: 'alform', rcframe: 'euro', src: 'euro', hybrid: 'euro' };
+    let formF = 1;
+    if (P.form && FORMB[sys.id]) { const rel = FORMC[P.form.id] / FORMC[FORMB[sys.id]]; formF = sys.wet && sys.id !== 'src' ? rel : 1 - 0.4 * (1 - rel); }
+    // 겨울철 보양: 추운 달에 걸린 골조 비율만큼 골조비의 3%(가정). 타설을 멈추면 보양비는 없고 기간이 늘어 현장관리비가 늘어남
+    const frameT = sc.tasks.find((x) => x.id === 'frame');
+    const winF = P.winter && P.winter.id === 'heat' && frameT ? 1 + 0.03 * Math.min(1, sc.winterDays / Math.max(1, frameT.end - frameT.start)) : 1;
+    add('frameA', '지상 골조', 'frame', 'frame', A * sys.cost * fAll * formF * winF, sys.short + ' ' + sys.cost + '만원/㎡ × 할증 ' + r2(fAll) + (formF !== 1 ? ' × 거푸집 ' + r2(formF) : '') + (winF > 1.001 ? ' × 겨울 보양 ' + r2(winF) : '') + (sys.prov ? ' · 임시 단가' : ''));
     if (B > 0) add('frameB', '지하 골조', 'frame', 'sub', B * U.frameBelow, 'RC ' + U.frameBelow + '만원/㎡');
     // 외장·지붕
-    add('env', '외장', 'env', 'env', f.envArea * env.cost * (1 + 0.5 * f.irr) * (f.H > 100 ? 1.1 : 1), env.name + ' ' + env.cost + '만원/㎡ × ' + int(f.envArea) + ' ㎡');
+    // 외장 시공 방식: 비계 설치·해체 1.8, 곤돌라 0.6만원/㎡(가정). 유닛 방식은 외장이 유닛 커튼월이 아니면 8% 가산(가정)
+    const em = P.env.id, envAdd = em === 'scaffold' ? 1.8 : em === 'gondola' ? 0.6 : 0, envMul = em === 'unit' && env.id !== 'cw_unit' ? 1.08 : 1;
+    add('env', '외장', 'env', 'env', f.envArea * (env.cost * (1 + 0.5 * f.irr) * (f.H > 100 ? 1.1 : 1) * envMul + envAdd), env.name + ' ' + env.cost + '만원/㎡ × ' + int(f.envArea) + ' ㎡' + (envAdd ? ' + ' + P.env.opt.n.split('(')[0].trim() + ' ' + envAdd : '') + (envMul > 1 ? ' × 유닛 제작 1.08' : ''));
     add('roof', '지붕·방수', 'env', 'env', f.roofArea * U.roof, int(f.roofArea) + ' ㎡');
     // 마감·설비
-    add('fin', '내부 마감', 'fin', 'fin', A * use.fin * grade.f + B * U.finBelow, grade.name + ' · 지상 ' + Math.round(use.fin * grade.f) + '만원/㎡');
+    // 마감 방식: 그 용도의 권장 방식 대비 습식 1.0·건식 1.03·공장 제작 1.06(가정)
+    const FINC = { wet: 1.0, dry: 1.03, prefab: 1.06 }, finF = FINC[P.fin.id] / FINC[P.fin.rec.id];
+    add('fin', '내부 마감', 'fin', 'fin', A * use.fin * grade.f * finF + B * U.finBelow, grade.name + ' · 지상 ' + Math.round(use.fin * grade.f * finF) + '만원/㎡' + (finF !== 1 ? ' (' + P.fin.opt.n.split('(')[0].trim() + ')' : ''));
     add('mech', '기계설비', 'mep', 'mep', A * use.mech + B * U.mechBelow, '지상 ' + use.mech + '만원/㎡');
     add('elec', '전기·통신', 'mep', 'mep', A * use.elec + B * U.elecBelow, '지상 ' + use.elec + '만원/㎡');
     const nEl = f.nAbove >= 2 || f.nBelow >= 1 ? Math.max(1, Math.ceil(A / use.elevPer)) + (f.nAbove >= 30 ? 2 : 0) : 0;
@@ -766,14 +806,28 @@
       const dt = monthOf(sc.start, m * DAY + 1);
       mo.label = dt.y + '.' + String(dt.m).padStart(2, '0'); mo.y = dt.y; mo.mo = dt.m;
     }
-    const total = base + esc;
+    const build = base + esc;                        // 공사비(부가세 별도)
+    const feeR = D.COSTREF.fee, fee = s.fee ? build * (feeR.design + feeR.sup) / 100 : 0;
+    const vat = s.vat ? (build + fee) * 0.1 : 0;
+    const total = build + fee + vat;
     const gfa = A + B;
+    // 실적 자료와 견줄 값: 예비비·물가상승·설계감리비를 뺀 공사비(조달청 자료는 실시설계가 끝난 뒤의 금액이라 예비비가 없음)
+    const cmp = gfa > 0 ? (base - cont) * (s.vat ? 1.1 : 1) / gfa : 0;
+    const K = D.COSTREF.k2526, vdiv = s.vat ? 1 : 1.1;
+    const pr = D.COSTREF.pub[use.id];
+    const ref = { cmp, vat: !!s.vat, reg, regionOn: regionF !== 1, scaleF, pub: pr ? { q: pr[0].map((x) => x * K / vdiv * regionF), n: pr[1], name: pr[2] } : null,
+      apt: use.id === 'apt' || use.id === 'mixed' || use.id === 'house' ? { base: D.COSTREF.apt.base / vdiv, baseB: D.COSTREF.apt.baseB / vdiv, redev: D.COSTREF.apt.redev * K * (s.vat ? 1.1 : 1) } : null,
+      old: use.bench };
+    ref.src = ref.pub ? 'pub' : ref.apt ? 'apt' : 'old';
+    // 실적 자료가 없는 용도는 예전 참고 범위(예비비·물가 포함 기준)와 견준다
+    const cmpV = ref.src === 'old' ? build * (s.vat ? 1.1 : 1) / Math.max(1, gfa) : cmp;
+    const range = ref.pub ? [ref.pub.q[0], ref.pub.q[2]] : ref.apt ? [(ref.apt.base * A + ref.apt.baseB * B) / Math.max(1, gfa), ref.apt.redev * 1.35] : [use.bench[0] * (s.vat ? 1.1 : 1), use.bench[1] * (s.vat ? 1.1 : 1)];
     const groups = GROUPS.map((g) => ({ id: g.id, name: g.name, amt: lines.filter((l) => l.grp === g.id).reduce((a, l) => a + l.amt, 0) }));
     return {
-      lines, groups, direct, common, commonTime, oh, cont, esc, total, base, gfa,
+      lines, groups, direct, common, commonTime, oh, cont, esc, total, base, gfa, build, fee, vat, ref, range, cmp, cmpV,
       perM2: gfa > 0 ? total / gfa : 0, perPy: gfa > 0 ? total / gfa * 3.3058 : 0,
       monthly, cum, peak, peakLabel: monthly[peakM].label, fac, fAll, nEl,
-      bench: use.bench, half: cum.findIndex((c) => c >= total / 2)
+      bench: range, half: cum.findIndex((c) => c >= build / 2)
     };
   }
 
@@ -924,14 +978,14 @@
       const g = Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
       const dirOver = c / 100 * ev.co.direct;
       const timeOver = dl * ev.co.direct * (s.rMon / 100);
-      over[i] = (dirOver + timeOver) / ev.co.total * 100 + g * 4;
+      over[i] = (dirOver + timeOver) / ev.co.build * 100 + g * 4;
       delay[i] = dl;
     }
     const so = Array.from(over).sort((a, b) => a - b), sd = Array.from(delay).sort((a, b) => a - b);
     const q = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(arr.length * p))];
     const lo = -10, hi = 30, nb = 20, bins = new Array(nb).fill(0);
     for (const v of over) bins[clamp(Math.floor((v - lo) / (hi - lo) * nb), 0, nb - 1)]++;
-    const contPct = ev.co.cont / ev.co.total * 100;
+    const contPct = ev.co.cont / ev.co.build * 100;
     return {
       list: R, high: R.filter((r) => r.level === 'bad').length, mid: R.filter((r) => r.level === 'warn').length,
       p50: q(so, 0.5), p80: q(so, 0.8), p90: q(so, 0.9), d50: q(sd, 0.5), d80: q(sd, 0.8),
@@ -950,7 +1004,7 @@
     const lab = { ok: '가능', warn: '보완 필요', bad: '재검토 필요' };
     const stW = worst(ev.st), bdW = worst(ev.bd);
     const co = ev.co;
-    const costLevel = co.perM2 > co.bench[1] ? 'warn' : co.perM2 < co.bench[0] * 0.85 ? 'info' : 'ok';
+    const costLevel = co.cmpV > co.range[1] ? 'warn' : co.cmpV < co.range[0] * 0.85 ? 'info' : 'ok';
     const verdict = {
       structure: { level: stW, label: lab[stW], sub: cnt(ev.st, 'bad') ? '재검토 ' + cnt(ev.st, 'bad') + '건 · 보완 ' + cnt(ev.st, 'warn') + '건' : cnt(ev.st, 'warn') ? '보완 ' + cnt(ev.st, 'warn') + '건' : '걸리는 항목 없음' },
       build: { level: bdW, label: lab[bdW], sub: cnt(ev.bd, 'bad') ? '재검토 ' + cnt(ev.bd, 'bad') + '건 · 보완 ' + cnt(ev.bd, 'warn') + '건' : cnt(ev.bd, 'warn') ? '보완 ' + cnt(ev.bd, 'warn') + '건' : '걸리는 항목 없음' },
@@ -961,7 +1015,7 @@
     return Object.assign(ev, { sv, rk, law, site, verdict, groups: GROUPS, fx: methodEffects(f, s, ev) });
   }
 
-  const api = { DEFAULTS, analyze, evaluate, derive, schedule, cost, GROUPS, parseYM, monthOf, DAY, CYC, wxOf, benchDays, methodEffects };
+  const api = { DEFAULTS, analyze, evaluate, derive, schedule, cost, GROUPS, parseYM, monthOf, DAY, CYC, wxOf, benchDays, methodEffects, regionOf };
   if (node) module.exports = api;
   else root.BimAnalysis = api;
 })(typeof self !== 'undefined' ? self : this);

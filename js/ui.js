@@ -8,7 +8,7 @@
   const f1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
   const TABS = ['plan', 'site', 'law', 'structure', 'build', 'cost', 'saving', 'risk'];
   const KEY = 'plancheck.settings.v1';
-  const PERSIST = ['use', 'system', 'envelope', 'grade', 'site', 'soil', 'adjacent', 'water', 'start', 'rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj', 'law', 'methods'];
+  const PERSIST = ['use', 'system', 'envelope', 'grade', 'site', 'soil', 'adjacent', 'water', 'start', 'rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj', 'law', 'methods', 'vat', 'fee', 'region', 'ratesV'];
 
   let S = Object.assign({}, A.DEFAULTS, { catMap: {}, ov: {} });
   let model = null, facts = null, res = null;
@@ -47,6 +47,7 @@
     $('f-adjacent').checked = !!S.adjacent;
     $('f-water').checked = !!S.water;
     for (const k of ['rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj']) $('r-' + k).value = S[k];
+    $('r-vat').checked = !!S.vat; $('r-fee').checked = !!S.fee; $('r-region').value = S.region === 'on' ? 'on' : 'none';
     // 법규: 용도지역 목록
     const grp = []; for (const z of LD.ZONES) if (grp.indexOf(z.grp) < 0) grp.push(z.grp);
     $('l-zone2').innerHTML = '<option value="">없음</option>' + grp.map((g) => '<optgroup label="' + g + '">' + LD.ZONES.filter((z) => z.grp === g).map((z) => '<option value="' + z.id + '">' + z.name + '</option>').join('') + '</optgroup>').join('');
@@ -62,6 +63,8 @@
   function syncLaw() {
     S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS, S.law || {});
     if (!S.methods || typeof S.methods !== 'object') S.methods = {};
+    // 간접비 요율과 물가상승률의 기본값을 실적 자료에 맞춰 바꿨으므로, 예전에 저장된 값은 한 번 새 기본값으로 되돌린다
+    if (S.ratesV !== 2) { for (const k of ['rFix', 'rMon', 'rOH', 'rEsc']) S[k] = A.DEFAULTS[k]; S.ratesV = 2; }
     document.querySelectorAll('[data-law]').forEach((el) => { const v = S.law[el.dataset.law]; if (el.type === 'checkbox') el.checked = !!v; else el.value = v == null ? '' : v; });
     lawVis();
   }
@@ -414,6 +417,7 @@
     ['hol', '토·일·공휴일', '주 5일 근무와 그 해의 공휴일(대체공휴일 포함)'], ['wthr', '기상 비작업일', '비·폭염·한파·눈·강풍으로 못 하는 날. 공휴일과 겹치는 날은 뺌'],
     ['winter', '겨울철 능률 저하', '한중 콘크리트 보양으로 늦어지거나 멈춘 날'], ['close', '정리기간', '준공검사 준비, 인수, 청소. 비작업일을 따로 더하지 않음']];
   const days = (x) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(Math.round(x)) + '일';
+  const dwon = (x) => (Math.abs(x) < 50 ? '±0' : (x > 0 ? '+' : '−') + won(Math.abs(x)));
   function methodCards() {
     const P = res.d.plan, fx = res.fx || {};
     let changed = 0;
@@ -422,7 +426,7 @@
       if (!it.auto) changed++;
       const recO = it.opts.find((o) => o.id === it.rec.id);
       const opt = (o) => '<option value="' + o.id + '"' + (o.id === it.id ? ' selected' : '') + '>' + esc(o.n) + (o.id === it.rec.id ? ' — 권장' : '') + '</option>';
-      const eff = (o) => (noTime ? '' : o.id === it.id ? '<span class="mth-eff">지금 고른 공법</span>' : '<span class="mth-eff">바꾸면 전체 기간 ' + days(e[o.id] || 0) + '</span>');
+      const eff = (o) => (noTime ? '' : o.id === it.id ? '<span class="mth-eff">지금 고른 공법</span>' : '<span class="mth-eff">바꾸면 기간 ' + days((e[o.id] || {}).d || 0) + ' · 공사비 ' + dwon((e[o.id] || {}).c || 0) + '</span>');
       const card = (o) => {
         const bad = it.badOf(o);
         return '<div class="mth-opt' + (o.id === it.id ? ' is-cur' : '') + '"><div class="mth-opt-h"><b>' + esc(o.n) + '</b>' + (o.id === it.rec.id ? '<span class="tag is-rec">권장</span>' : '') + eff(o) + '</div>' +
@@ -437,7 +441,7 @@
         (it.note ? '<p class="mth-note">' + esc(it.note) + '</p>' : '') +
         '<details class="mth-more"><summary>선택지 ' + it.opts.length + '가지의 장단점 비교</summary>' + it.opts.map(card).join('') + '<p class="mth-src">장단점의 근거: ' + esc(st.src) + '</p></details></section>';
     }).join('');
-    return '<div class="card"><h4>단계별 공법 고르기</h4><p class="cap" style="margin:0 0 10px">단계마다 쓸 수 있는 공법과 장단점입니다. 이 계획안의 조건으로 고른 권장 공법이 처음에 선택되어 있고, 다른 공법으로 바꾸면 공사 기간이 다시 계산됩니다. 공사비에 주는 영향은 아직 흙막이 벽에만 반영됩니다.</p>' + html +
+    return '<div class="card"><h4>단계별 공법 고르기</h4><p class="cap" style="margin:0 0 10px">단계마다 쓸 수 있는 공법과 장단점입니다. 이 계획안의 조건으로 고른 권장 공법이 처음에 선택되어 있고, 다른 공법으로 바꾸면 공사 기간과 공사비가 다시 계산됩니다. 공사비 차이에는 공법 자체의 단가와, 기간이 달라져 함께 바뀌는 현장관리비·물가상승분이 들어 있습니다.</p>' + html +
       (changed ? '<p style="margin-top:10px"><button type="button" class="btn" id="mReset">모두 권장 공법으로 되돌리기</button></p>' : '') + '</div>';
   }
   function renderBuild() {
@@ -447,7 +451,7 @@
     const non = p.hol + p.wthr + p.winter;
     const how = { map: '지도에서 고른 위치에서 가장 가까운 관측 지점(' + f1(sc.wx.km) + ' km)', name: '고른 지역과 이름이 같은 관측 지점', sido: '고른 시·도의 대표 관측 지점', default: '지역을 고르지 않아 서울 기준' }[sc.wx.how];
     const rows = PART.filter((x) => p[x[0]] > 0.5).map((x) => '<tr><th scope="row"><i class="sw" style="background:' + C.PARTC[x[0]] + '"></i>' + x[1] + '<div class="sub">' + x[2] + '</div></th><td class="num">' + int(p[x[0]]) + '일</td><td class="num">' + f1(p[x[0]] / sc.total * 100) + '%</td></tr>').join('');
-    const bench = sc.bench ? '국토교통부 가이드라인의 실적 기반 산식(지하·지상 층수, 연면적, 총공사비로 계산)으로는 약 ' + f1(sc.bench.months) + '개월이 나옵니다. 조달청이 관리한 공공 건축 110건의 실제 공사 기간은 이 식의 평균 69%였고, 그 비율을 적용하면 약 ' + f1(sc.bench.real) + '개월입니다.' + (S.use === 'apt' ? ' 다만 이 식은 아파트에는 맞지 않습니다.' : '') : '';
+    const bench = sc.bench ? '국토교통부 가이드라인의 실적 기반 산식(지하·지상 층수, 연면적, 총공사비로 계산)으로는 약 ' + f1(sc.bench.months) + '개월이 나옵니다. 조달청이 관리한 공공 건축 110건의 실제 공사 기간은 이 식의 평균 69%였고, 그 비율을 적용하면 약 ' + f1(sc.bench.real) + '개월입니다.' + (S.use === 'apt' ? ' 다만 이 식은 아파트에는 맞지 않습니다.' : '') + (sc.bench.pub ? ' 조달청이 2015~2025년에 발주한 공공 건축물 1,223건의 계약 공사일수를 연면적·층수로 회귀한 식으로는 약 ' + f1(sc.bench.pub) + '개월입니다(발주할 때 정한 기간이며 실제 걸린 기간은 아닙니다).' : '') : '';
     const calRows = sc.cal.map((c) => '<tr><th scope="row">' + c.y + '.' + String(c.m).padStart(2, '0') + '</th><td>' + C.PHASE[c.cls] + '</td><td class="num">' + c.wk + '</td><td class="num">' + c.hol + '</td><td class="num">' + f1(c.A) + '</td><td class="num">' + c.C + '</td><td class="num">' + (c.cls === 'prep' || c.cls === 'close' ? '—' : f1(c.N)) + '</td><td>' + esc(c.names.join(', ')) + '</td></tr>').join('');
     $('tab-build').innerHTML =
       '<p class="lead">' + leadFor(res.bd, ['시공하기', '시공할', '시공에']) + '</p>' +
@@ -499,31 +503,74 @@
   }
 
   // ───────── 04 공사비 ─────────
+  function costBasis() {
+    const co = res.co, R = co.ref, CR = D.COSTREF, use = D.USES.find((u) => u.id === S.use);
+    const vt = R.vat ? '부가세 포함' : '부가세 별도';
+    const li = (a) => '<ul class="srcs">' + a.map((x) => '<li>' + x + '</li>').join('') + '</ul>';
+    let rows = '<tr><th scope="row">이 계획안<div class="sub">예비비·물가상승·설계감리비를 뺀 공사비. 실적 자료와 같은 범위로 맞춘 값</div></th><td class="num"><b>' + int(co.cmp) + '</b></td><td class="num">' + int(co.cmp * 3.3058) + '</td></tr>';
+    if (R.pub) rows += '<tr><th scope="row">공공 ' + esc(R.pub.name) + ' ' + R.pub.n + '건<div class="sub">조달청 2015~2025년 발주, 2026년 말 가격으로 환산. 가운데 절반의 범위와 중앙값</div></th><td class="num">' + int(R.pub.q[0]) + ' ~ ' + int(R.pub.q[2]) + '<div class="sub">중앙 ' + int(R.pub.q[1]) + '</div></td><td class="num">' + int(R.pub.q[0] * 3.3058) + ' ~ ' + int(R.pub.q[2] * 3.3058) + '</td></tr>';
+    if (R.apt) rows += '<tr><th scope="row">기본형건축비(분양가상한제)<div class="sub">국토교통부 고시 2026. 9. 15., 16~25층·전용 60~85㎡. 지상층 / 지하층</div></th><td class="num">' + int(R.apt.base) + ' / ' + int(R.apt.baseB) + '</td><td class="num">' + int(R.apt.base * 3.3058) + ' / ' + int(R.apt.baseB * 3.3058) + '</td></tr>' +
+      '<tr><th scope="row">정비사업 전국 평균<div class="sub">주거환경연구원 집계 2025년 3.3㎡당 807.7만원을 2026년 말 가격으로 환산. 서울 주요 단지는 1,000만~1,590만원</div></th><td class="num">' + int(R.apt.redev) + '</td><td class="num">' + int(R.apt.redev * 3.3058) + '</td></tr>';
+    if (R.src === 'old') rows += '<tr><th scope="row">참고 범위<div class="sub">' + esc(use.name) + '은 공공 실적 자료에 없는 용도라 출처를 확인하지 못한 범위입니다</div></th><td class="num">' + int(co.range[0]) + ' ~ ' + int(co.range[1]) + '</td><td class="num">' + int(co.range[0] * 3.3058) + ' ~ ' + int(co.range[1] * 3.3058) + '</td></tr>';
+    const regTxt = R.reg ? '고른 지역은 ' + R.reg.sido + '이고, 공공 실적에서 추정한 전국 평균과의 차이는 ' + (R.reg.raw > 0 ? '+' : '') + f1(R.reg.raw) + '%입니다' + (Math.abs(R.reg.raw) > CR.regionMax ? '(보정할 때는 ±' + CR.regionMax + '%로 제한)' : '') + '. ' + (R.regionOn ? '지금 이 차이를 직접비에 반영하고 있습니다.' : '지금은 반영하지 않고 있습니다.') : '지역을 고르지 않아 전국 같은 단가로 계산했습니다. 대지 분석 탭에서 주소나 지역을 고르면 차이를 볼 수 있습니다.';
+    const idx = CR.index;
+    return '<div class="card"><h4>이 금액이 어느 수준인지</h4><div class="tblwrap"><table class="tbl"><thead><tr><th>비교 대상 (' + vt + ')</th><th class="num">만원/㎡</th><th class="num">평당 만원</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<p class="cap">' + (R.src === 'pub' ? (co.cmp > R.pub.q[2] ? '공공 실적의 가운데 절반 범위보다 높습니다. 절감 탭에서 원인을 확인하세요.' : co.cmp < R.pub.q[0] ? '공공 실적의 가운데 절반 범위보다 낮습니다. 빠진 공종이나 작게 읽힌 면적이 없는지 확인하세요.' : '공공 실적의 가운데 절반 범위 안에 있습니다.') + ' 민간 건물은 마감 수준과 설비에 따라 이보다 높을 수 있습니다.' : R.src === 'apt' ? '기본형건축비는 분양가를 정할 때 쓰는 기준이라 실제 도급 공사비보다 낮게 잡히는 편이고, 정비사업 평균은 조합과 시공사가 계약한 금액입니다.' : '이 용도는 비교할 실적 자료를 찾지 못했습니다. 단가도 초기 가정값 그대로이니 금액은 참고로만 보세요.') + '</p>' +
+      '<details class="fold" style="margin-top:10px"><summary>단가의 기준과 출처</summary><div style="padding:12px 14px">' +
+      '<h5 class="sub-h" style="margin-top:0">기준 시점과 물가</h5>' + li([
+        '단가는 2026년 말 가격입니다. 그 뒤 공사 기간 동안의 상승은 물가상승률(지금 연 ' + f1(S.rEsc) + '%)로 달마다 더합니다. 0으로 두면 기준 시점 가격 그대로입니다',
+        '최근 실적: 건설공사비지수(한국건설기술연구원) 2026년 10월 139.16, 1년 전보다 5.4% 상승. 조달청 공공 건축물 자료에서 회귀한 연도 지수는 2015년 ' + idx[2015] + ' → 2020년 ' + idx[2020] + ' → 2023년 ' + idx[2023] + ' → 2025년 100으로, 10년 평균 연 5.2%·최근 2년 평균 연 3.3% 올랐습니다. 기본형건축비는 최근 4년 평균 연 5.2% 올랐습니다',
+        '기본값 연 4%는 이 범위(3.3~5.4%)의 가운데쯤으로 잡은 가정값입니다'
+      ]) +
+      '<h5 class="sub-h">단가를 맞춘 자료</h5>' + li([
+        '조달청 「공공건축물공사비정보」(공공데이터포털, 2026년 8월판): 2015~2025년 발주 1,226건의 총공사비·공종별 금액·공사일수. 유형·연도·지역·규모·구조를 함께 넣은 회귀로 연도 지수와 지역 차이를 구했습니다',
+        '청사·학교·도서관·체육시설·전시시설·연구소·의료시설·공장 8개 유형은 비슷한 규모의 건물을 모델로 계산했을 때 실적 중앙값의 0.95~1.07배가 되도록 용도별 마감·설비 단가를 맞췄습니다',
+        '간접비: 실적에서 총공사비 ÷ (직접공사비 + 관급자재) = 1.36~1.38(부가세 포함), 부가세를 빼면 약 1.25입니다. 여기에 맞춰 가설·공통비 6%, 현장관리비 월 0.3%, 일반관리비·이윤 11%를 기본값으로 잡았습니다. 예비비 7%는 계획 단계의 불확실성 몫으로 따로 더합니다',
+        '규모: 실적에서 연면적이 2배면 ㎡당 공사비가 약 6% 낮았습니다. 이 계획안에는 ' + (co.ref.scaleF >= 1 ? '+' : '') + f1((co.ref.scaleF - 1) * 100) + '%를 적용했습니다',
+        '흙막이: 실적의 흙막이 직접비(벽면적당 지하 1층 38만원, 2층 64만원, 3층 이상 79만원)에 맞춰 벽 종류별 단가와 버팀 1단당 단가를 잡았습니다',
+        '구조 형식: 기본형건축비 고시의 구조 가산(벽식 대비 라멘·무량판 5%, SRC 10%, 철골 16%, 공동주택 기준)과 견줘 골조 단가의 순서를 맞췄습니다',
+        '공동주택: 기본형건축비 고시와 주거환경연구원의 정비사업 공사비 집계'
+      ]) +
+      '<h5 class="sub-h">지역에 따른 차이</h5>' + li([
+        regTxt,
+        '같은 실적 자료에서 서울 +4.4%, 부산 +5.9%, 경남 +3.9%, 대전 −9.1%만 통계적으로 뚜렷했고 나머지 시·도는 ±4% 안에서 구분되지 않았습니다. 공공 공사는 전국 공통 단가(표준품셈·표준시장단가)를 쓰기 때문에 민간 공사의 지역 차이는 이보다 클 수 있습니다',
+        '분양가상한제에서도 시장·군수·구청장이 지역 특성을 고려해 기본형건축비를 95~105% 범위에서 따로 정할 수 있게 되어 있어, 보정 폭을 ±5%로 제한했습니다(공동주택 분양가격의 산정 등에 관한 규칙 제14조)'
+      ]) +
+      '<h5 class="sub-h">포함 범위</h5>' + li([
+        '기본은 시공사에 주는 공사비(부가세 별도)입니다. 아래 "공사비 가정"에서 설계비·감리비와 부가가치세를 넣을 수 있습니다',
+        '설계비 ' + CR.fee.design + '%·감리비 ' + CR.fee.sup + '%는 공사비 대비 요율로 잡은 가정값입니다. 실제 요율은 공사비 규모와 건물 종류, 대가 기준에 따라 달라집니다',
+        '땅값, 금융비용, 분양·인허가 비용, 가구·집기, 철거비는 들어 있지 않습니다'
+      ]) +
+      '<h5 class="sub-h">확인하지 못한 것</h5>' + li([
+        '공동주택·오피스(민간)·상업·호텔·물류센터·데이터센터·반도체·플랜트 등 공공 실적에 없는 용도의 마감·설비 단가는 초기 가정값 그대로입니다',
+        '공법별 공사비 차이(거푸집, 겨울 보양, 외장·마감 방식, 말뚝 종류)의 배율은 가정값입니다. 거푸집만 실측(알루미늄폼이 유로폼보다 층당 비용 약 22% 적음)과 거푸집 비중(구조체 공사비의 30~40%)에서 계산했습니다',
+        '골조·외장·마감을 따로 떼어 본 ㎡당 단가는 실적 자료가 관급자재(레미콘·철근 등, 총공사비의 26%)를 공종별로 나누지 않아 직접 대조하지 못했습니다'
+      ]) + '</div></details></div>';
+  }
   function renderCost() {
     const co = res.co;
     const rows = co.lines.map((l) => '<tr><th scope="row"><i class="sw" style="background:' + C.COLOR[l.grp] + '"></i>' + esc(l.name) + '<div class="sub">' + esc(l.note) + '</div></th><td class="num">' + won(l.amt) + '</td><td class="num">' + f1(l.amt / co.direct * 100) + '%</td><td class="num">' + int(l.amt / co.gfa) + '</td></tr>').join('');
-    const bench = co.bench;
-    const benchTxt = co.perM2 > bench[1] ? '같은 용도의 통상 범위(㎡당 ' + bench[0] + '~' + bench[1] + '만원)보다 높습니다. 절감 탭에서 원인을 확인하세요.'
-      : co.perM2 < bench[0] * 0.85 ? '같은 용도의 통상 범위(㎡당 ' + bench[0] + '~' + bench[1] + '만원)보다 낮습니다. 빠진 공종이나 작게 읽힌 면적이 없는지 확인하세요.'
-        : '같은 용도의 통상 범위(㎡당 ' + bench[0] + '~' + bench[1] + '만원) 안팎입니다.';
+    const scope = (S.fee ? '설계·감리비 포함' : '설계·감리비 제외') + ' · ' + (S.vat ? '부가세 포함' : '부가세 별도');
+    const benchTxt = co.cmpV > co.range[1] ? '비교 범위보다 높습니다. 절감 탭에서 원인을 확인하세요.' : co.cmpV < co.range[0] * 0.85 ? '비교 범위보다 낮습니다. 빠진 공종이나 작게 읽힌 면적이 없는지 확인하세요.' : '같은 용도의 비교 범위 안팎입니다.';
     const fac = co.fac;
     const facTxt = [['긴 스팬', fac.span], ['층수', fac.height], ['층고', fac.fh], ['비정형', fac.irr], ['전이 구조', fac.transfer], ['캔틸레버', fac.cant], ['낮은 반복률', fac.rep]].filter((x) => x[1] > 1.004).map((x) => x[0] + ' +' + f1((x[1] - 1) * 100) + '%').join(', ');
     $('costOut').innerHTML =
       '<p class="lead">총공사비는 <b>' + won(co.total) + '</b>, 연면적 ' + int(co.gfa) + ' ㎡ 기준 ㎡당 ' + int(co.perM2) + '만원(평당 ' + int(co.perPy) + '만원)입니다. ' + benchTxt + '</p>' +
       '<div class="tiles">' +
-      '<div class="tile"><small>총공사비 · 물가상승 포함</small><b>' + won(co.total) + '</b><span>부가세 별도</span></div>' +
+      '<div class="tile"><small>총공사비 · 예비비·물가상승 포함</small><b>' + won(co.total) + '</b><span>' + scope + '</span></div>' +
       '<div class="tile"><small>㎡당 · 평당</small><b>' + int(co.perM2) + '만</b><span>평당 ' + int(co.perPy) + '만원</span></div>' +
       '<div class="tile"><small>직접비 비중</small><b>' + Math.round(co.direct / co.total * 100) + '%</b><span>직접 ' + won(co.direct) + ' · 간접 ' + won(co.common + co.oh + co.cont) + '</span></div>' +
       '<div class="tile"><small>월 최대 기성</small><b>' + won(co.peak) + '</b><span>' + co.peakLabel + '</span></div></div>' +
+      costBasis() +
       '<div class="card"><h4>직접비는 어디에 쓰이나</h4>' + C.comp(co.groups, co.direct) +
       '<div class="tblwrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>공종</th><th class="num">금액</th><th class="num">비중</th><th class="num">만원/㎡</th></tr></thead><tbody>' + rows + '</tbody>' +
       '<tfoot><tr><th scope="row">직접비 합계</th><td class="num">' + won(co.direct) + '</td><td class="num">100%</td><td class="num">' + int(co.direct / co.gfa) + '</td></tr></tfoot></table></div>' +
       (facTxt ? '<p class="cap">지상 골조에는 이 계획안의 특성에 따른 할증이 들어 있습니다: ' + facTxt + '.</p>' : '<p class="cap">지상 골조에 형태에 따른 할증은 없습니다.</p>') + '</div>' +
       '<div class="card"><h4>직접비에서 총공사비까지</h4>' + C.waterfall(co) + '<p class="cap">가설·공통비에는 공사 기간에 비례하는 현장관리비 ' + won(co.commonTime) + '이 들어 있습니다. 공기가 줄면 이 금액이 함께 줄어듭니다.</p></div>' +
       '<div class="card"><h4>월별 기성</h4>' + C.monthly(co) + '<h4 style="margin-top:16px">누계 기성률</h4>' + C.scurve(co) +
-      '<p class="cap">공정표의 각 작업 기간에 해당 공종 금액을 고르게 나눠 얹은 값입니다. 돈이 가장 많이 나가는 달에 맞춰 자금을 준비해야 합니다.</p>' +
+      '<p class="cap">공정표의 각 작업 기간에 해당 공종 금액을 고르게 나눠 얹은 값입니다. 돈이 가장 많이 나가는 달에 맞춰 자금을 준비해야 합니다. 월별 금액은 시공사에 주는 공사비 기준이며 설계·감리비와 부가세는 들어 있지 않습니다.</p>' +
       '<details class="fold" style="margin-top:10px"><summary>월별 금액 표로 보기</summary><div class="tblwrap" style="border:0;max-height:260px;overflow:auto"><table class="tbl"><thead><tr><th>월</th><th class="num">기성</th><th class="num">누계</th><th class="num">누계율</th></tr></thead><tbody>' +
-      co.monthly.map((m, i) => '<tr><th scope="row">' + m.label + '</th><td class="num">' + won(m.total) + '</td><td class="num">' + won(co.cum[i]) + '</td><td class="num">' + f1(co.cum[i] / co.total * 100) + '%</td></tr>').join('') + '</tbody></table></div></details></div>';
+      co.monthly.map((m, i) => '<tr><th scope="row">' + m.label + '</th><td class="num">' + won(m.total) + '</td><td class="num">' + won(co.cum[i]) + '</td><td class="num">' + f1(co.cum[i] / co.build * 100) + '%</td></tr>').join('') + '</tbody></table></div></details></div>';
   }
 
   // ───────── 05 절감 ─────────
@@ -757,6 +804,7 @@
     document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[data-go]'); if (a) { e.preventDefault(); showTab(a.dataset.go); } });
     $('rateForm').addEventListener('input', debounce(() => {
       for (const k of ['rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj']) { const v = parseFloat($('r-' + k).value); if (isFinite(v)) S[k] = v; }
+      S.vat = $('r-vat').checked; S.fee = $('r-fee').checked; S.region = $('r-region').value;
       save();
       recompute('none');
     }, 250));
