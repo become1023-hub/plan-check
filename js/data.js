@@ -317,7 +317,27 @@
     fee: { design: 4.5, sup: 2.5 } // 설계비·감리비 요율(공사비 대비 %, 가정)
   };
 
-  const api = { COSTREF, USE_GROUPS, USES, USES_PENDING, SYSTEMS, SOURCES, ENVELOPES, SOILS, SITES, GRADES, UNIT, CATS, PRICE_BASE: '2026-12', BOOK, MATERIALS, LIVE, DEAD, LIMITS, SEISMIC, HBEAMS };
+  // ───────── 위험 기준 자료 ─────────
+  const RISKREF = {
+    // 조달청 공공 건축물 1,226건: 같은 유형·연도·지역·규모일 때 ㎡당 공사비의 흩어짐(회귀 잔차의 로그 표준편차)
+    costSD: { all: 0.188, small: 0.212, large: 0.173 },
+    // 공사 중 설계 변경에 따른 공사비 증가. 기준: 예정가격 100억 원 이상 공공·문화체육시설(건당 3.4회, 평균 +8.8%).
+    // 대조: 1991~2004년 100억 원 이상 공공 공사 중 주택 541건 +6.72%(5.62회), 지자체 공공 건축 13건(2018~2022)은 전체 +33.4%
+    change: { perProject: 3.4, total: 8.8, each: 2.6, house: 6.72, big13: 33.4 },
+    // 조달청 자료 연도별 공사비 수준의 해마다 상승률(2016~2025, %)
+    price: { rates: [-0.7, 2.7, 9.5, 1.6, 3.1, 6.1, 9.2, 15.1, 4.9, 1.6], mean: 5.3, median: 4.0 },
+    // 조달청 관리 공공 건축 110건(2014~2018 준공)의 공기 연장 사유: [건수, 연장 일수 합계]. 100건이 연장, 사유 224건·12,821일
+    delay: { n: 110, extended: 100, days: 12821, change: [68, 3103], winter: [59, 3152], supply: [15, 438], ground: [21, 1304], weather: [5, 85], other: [23, 1463],
+      out: [['예산 부족', 19, 2593], ['공사 부지 미확보', 5, 367], ['문화재 발굴', 3, 124]] },
+    // 고용노동부 산업재해 통계(2024): 건설업 사고사망 328명 ÷ 종사자 2,084,092명 = 1.57‱, 재해율 1.45%. 10대 건설사 0.58‱·1.07%
+    // 노무비 비중은 조달청 자료(부가세 별도 공사비의 약 31%), 임금은 대한건설협회 2026년 하반기 일 평균. 연 220일과 작업 중지 45일은 가정
+    safety: { fatal: 1.57, injury: 1.45, bigFatal: 0.58, bigInjury: 1.07, laborShare: 0.31, wage: 282737, days: 220, stopDays: 45, fallShare: [32, 43] },
+    // 국토교통부 하자심사분쟁조정위원회(2021~2026.2, 공동주택): 신청 10,911건 중 68.3% 하자 판정, 유형별 비율(%)
+    defects: { n: 10911, ok: 68.3, types: [['기능 불량', 18], ['들뜸·탈락', 15.1], ['균열', 11.1], ['결로', 9.9], ['누수', 7.6], ['오염·변색', 6.8]] },
+    bid: 0.86 // 조사금액 대비 계약금액(조달청 4,898건 중앙값)
+  };
+
+  const api = { COSTREF, RISKREF, USE_GROUPS, USES, USES_PENDING, SYSTEMS, SOURCES, ENVELOPES, SOILS, SITES, GRADES, UNIT, CATS, PRICE_BASE: '2026-12', BOOK, MATERIALS, LIVE, DEAD, LIMITS, SEISMIC, HBEAMS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BimData = api;
 })(typeof self !== 'undefined' ? self : this);

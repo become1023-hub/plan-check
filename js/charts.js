@@ -312,6 +312,7 @@
   };
 
   // 위험 매트릭스
+  C.GRADE = ['매우 낮음', '낮음', '중간', '높음', '매우 높음'];
   C.matrix = function (list) {
     const x0 = 64, y0 = 14, cw = 56, ch = 46;
     let out = '';
@@ -326,16 +327,56 @@
       const n = cell.get(key) || 0;
       cell.set(key, n + 1);
       const cx = x0 + (r.il - 1) * cw + 14 + (n % 3) * 15, cy = y0 + (5 - r.pl) * ch + 14 + Math.floor(n / 3) * 16;
-      out += '<g data-tip="' + esc((i + 1) + '. ' + r.name + '\n가능성 ' + Math.round(r.p * 100) + '% · 비용 +' + r.c[0] + '~' + r.c[1] + '% · 지연 ' + r.dl[0] + '~' + r.dl[1] + '개월') + '"><circle cx="' + cx + '" cy="' + cy + '" r="7.5" fill="var(--ink)"/><text x="' + cx + '" y="' + (cy + 3.5) + '" text-anchor="middle" style="fill:var(--paper);font-size:9.5px">' + (i + 1) + '</text></g>';
+      out += '<g data-tip="' + esc((i + 1) + '. ' + r.name + '\n가능성 등급 ' + C.GRADE[r.pl - 1] + ' · 영향 등급 ' + C.GRADE[r.il - 1]) + '"><circle cx="' + cx + '" cy="' + cy + '" r="7.5" fill="var(--ink)"/><text x="' + cx + '" y="' + (cy + 3.5) + '" text-anchor="middle" style="fill:var(--paper);font-size:9.5px">' + (i + 1) + '</text></g>';
     });
     const names = ['낮음', '', '중간', '', '높음'];
     for (let k = 1; k <= 5; k++) {
       out += '<text x="' + (x0 + (k - 1) * cw + cw / 2) + '" y="' + (y0 + 5 * ch + 14) + '" text-anchor="middle">' + names[k - 1] + '</text>';
       out += '<text x="' + (x0 - 6) + '" y="' + (y0 + (5 - k) * ch + ch / 2 + 4) + '" text-anchor="end">' + names[k - 1] + '</text>';
     }
-    out += '<text x="' + (x0 + 2.5 * cw) + '" y="' + (y0 + 5 * ch + 30) + '" text-anchor="middle" class="lab">영향(비용·공기) →</text>';
-    out += '<text transform="translate(14 ' + (y0 + 2.5 * ch) + ') rotate(-90)" text-anchor="middle" class="lab">가능성 →</text>';
+    out += '<text x="' + (x0 + 2.5 * cw) + '" y="' + (y0 + 5 * ch + 30) + '" text-anchor="middle" class="lab">영향 등급 →</text>';
+    out += '<text transform="translate(14 ' + (y0 + 2.5 * ch) + ') rotate(-90)" text-anchor="middle" class="lab">가능성 등급 →</text>';
     return '<svg class="chart" viewBox="0 0 352 ' + (y0 + 5 * ch + 36) + '" role="img" aria-label="위험 매트릭스" style="max-width:420px">' + out + '</svg>';
+  };
+
+  // 요인별로 공사비가 달라지는 폭: 10번 중 8번의 범위(막대)와 가운데 값(점)
+  C.ranges = function (rows, contPct) {
+    const W = 480, x0 = 150, x1 = 342, rh = 30, top = 22;
+    let mn = 0, mx = 0; for (const r of rows) { mn = Math.min(mn, r.lo); mx = Math.max(mx, r.hi); }
+    mn = Math.floor(mn / 10) * 10; mx = Math.ceil(mx / 10) * 10;
+    const X = (v) => x0 + (x1 - x0) * (v - mn) / (mx - mn);
+    const sg = (v) => (v >= 0 ? '+' : '−') + f1(Math.abs(v)) + '%';
+    const H = top + rows.length * rh + 22;
+    let out = '';
+    for (let v = mn; v <= mx; v += 10) out += '<line x1="' + X(v).toFixed(1) + '" y1="' + top + '" x2="' + X(v).toFixed(1) + '" y2="' + (H - 20) + '" class="' + (v === 0 ? 'axis' : 'grid') + '"/>' + (v % 20 === 0 ? '<text x="' + X(v).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '%</text>' : '');
+    if (contPct > mn && contPct < mx) out += '<line x1="' + X(contPct).toFixed(1) + '" y1="' + (top - 4) + '" x2="' + X(contPct).toFixed(1) + '" y2="' + (H - 20) + '" stroke="var(--accent)" stroke-width="1.5"/><text x="' + (X(contPct) + 4).toFixed(1) + '" y="' + (top - 8) + '" class="strong">잡아 둔 예비비 ' + f1(contPct) + '%</text>';
+    rows.forEach((r, i) => {
+      const y = top + i * rh + rh / 2, a = X(r.lo), b = X(r.hi), col = r.total ? 'var(--ink)' : 'var(--s1)';
+      out += '<g data-tip="' + esc(r.name + '\n10번 중 8번: ' + sg(r.lo) + ' ~ ' + sg(r.hi) + '\n가운데 ' + sg(r.mid) + ' · 평균 ' + sg(r.mean)) + '">' +
+        '<rect x="0" y="' + (y - rh / 2 + 1) + '" width="' + W + '" height="' + (rh - 2) + '" fill="transparent"/>' +
+        '<text x="' + (x0 - 10) + '" y="' + (y + 4) + '" text-anchor="end" class="lab"' + (r.total ? ' style="font-weight:700"' : '') + '>' + esc(r.name) + '</text>' +
+        '<rect x="' + a.toFixed(1) + '" y="' + (y - 5) + '" width="' + Math.max(3, b - a).toFixed(1) + '" height="10" rx="4" fill="' + col + '" opacity="' + (r.total ? 0.9 : 0.75) + '"/>' +
+        '<circle cx="' + X(r.mid).toFixed(1) + '" cy="' + y + '" r="5" fill="' + col + '" stroke="var(--surface)" stroke-width="2"/>' +
+        '<text x="' + (x1 + 10) + '" y="' + (y + 4) + '"' + (r.total ? ' class="strong"' : '') + '>' + sg(r.lo) + ' ~ ' + sg(r.hi) + '</text></g>';
+    });
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="요인별 공사비 변동 범위">' + out + '</svg>';
+  };
+
+  // 공기 지연 사유: 가능성(막대)과 생겼을 때 평균 일수
+  C.delays = function (evs) {
+    const W = 480, x0 = 178, x1 = 348, rh = 26, top = 6;
+    const H = top + evs.length * rh + 22;
+    let out = '';
+    for (let v = 0; v <= 100; v += 25) out += '<line x1="' + (x0 + (x1 - x0) * v / 100) + '" y1="' + top + '" x2="' + (x0 + (x1 - x0) * v / 100) + '" y2="' + (H - 20) + '" class="' + (v === 0 ? 'axis' : 'grid') + '"/><text x="' + (x0 + (x1 - x0) * v / 100) + '" y="' + (H - 6) + '" text-anchor="middle">' + v + '%</text>';
+    evs.forEach((e, i) => {
+      const y = top + i * rh + rh / 2, w = (x1 - x0) * e.p;
+      out += '<g data-tip="' + esc(e.name + '\n가능성 ' + Math.round(e.p * 100) + '% · 생기면 평균 ' + Math.round(e.days) + '일\n가능성 × 일수 = ' + f1(e.p * e.days) + '일') + '">' +
+        '<rect x="0" y="' + (y - rh / 2 + 1) + '" width="' + W + '" height="' + (rh - 2) + '" fill="transparent"/>' +
+        '<text x="' + (x0 - 10) + '" y="' + (y + 4) + '" text-anchor="end" class="lab">' + esc(e.name) + '</text>' +
+        '<path d="M' + x0 + ' ' + (y - 6) + 'h' + Math.max(1, w - 4).toFixed(1) + 'a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-' + Math.max(1, w - 4).toFixed(1) + 'z" fill="var(--s4)"/>' +
+        '<text x="' + (x1 + 8) + '" y="' + (y + 4) + '"><tspan class="strong">' + Math.round(e.p * 100) + '%</tspan> · 평균 ' + Math.round(e.days) + '일</text></g>';
+    });
+    return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="공기 지연 사유별 가능성과 평균 일수">' + out + '</svg>';
   };
 
   // 공사비 초과 분포
@@ -363,7 +404,7 @@
       out += '<line x1="' + x.toFixed(1) + '" y1="' + (ty + 3) + '" x2="' + x.toFixed(1) + '" y2="' + y0 + '" stroke="' + m.c + '" stroke-width="1.5"' + (m.dash ? ' stroke-dasharray="' + m.dash + '"' : '') + '/>';
       out += '<text x="' + (x + 5).toFixed(1) + '" y="' + ty + '" class="strong"' + (x > 430 ? ' text-anchor="end" dx="-10"' : '') + '>' + m.t + '</text>';
     });
-    return '<svg class="chart" viewBox="0 0 600 162" role="img" aria-label="공사비 초과 가능성 분포">' + out + '</svg>';
+    return '<svg class="chart" viewBox="0 0 600 162" role="img" aria-label="예비비를 뺀 공사비 대비 증감의 분포">' + out + '</svg>';
   };
 
   // 배치도: 정북을 위로. g = BimSite.geometry() 결과

@@ -146,7 +146,7 @@
       tile('build', '시공', v.build.label, v.build.sub, v.build.level) +
       tile('cost', '공사비', won(co.total), '㎡당 ' + int(co.perM2) + '만원 · ' + v.cost.label, v.cost.level === 'info' ? '' : v.cost.level) +
       tile('build', '공기', f1(sc.months) + '개월', sc.end.y + '.' + String(sc.end.m).padStart(2, '0') + ' 준공', '') +
-      tile('risk', '위험', v.risk.label, '10번 중 8번 +' + f1(Math.max(0, res.rk.p80)) + '% 이내', v.risk.level);
+      tile('risk', '위험', v.risk.label, '공사비 10번 중 8번 ' + won(res.rk.amt.p80) + ' 이내', v.risk.level);
   }
 
   // ───────── 01 계획안 ─────────
@@ -529,7 +529,8 @@
         '규모: 실적에서 연면적이 2배면 ㎡당 공사비가 약 6% 낮았습니다. 이 계획안에는 ' + (co.ref.scaleF >= 1 ? '+' : '') + f1((co.ref.scaleF - 1) * 100) + '%를 적용했습니다',
         '흙막이: 실적의 흙막이 직접비(벽면적당 지하 1층 38만원, 2층 64만원, 3층 이상 79만원)에 맞춰 벽 종류별 단가와 버팀 1단당 단가를 잡았습니다',
         '구조 형식: 기본형건축비 고시의 구조 가산(벽식 대비 라멘·무량판 5%, SRC 10%, 철골 16%, 공동주택 기준)과 견줘 골조 단가의 순서를 맞췄습니다',
-        '공동주택: 기본형건축비 고시와 주거환경연구원의 정비사업 공사비 집계'
+        '공동주택: 기본형건축비 고시와 주거환경연구원의 정비사업 공사비 집계',
+        '이 자료의 금액은 발주 전 조사금액입니다. 실제 계약금액은 조사금액의 약 ' + Math.round(D.RISKREF.bid * 100) + '%였습니다(4,898건의 가운데 값, 10건 중 8건이 82~88%). 이 앱은 조사금액 수준으로 계산합니다'
       ]) +
       '<h5 class="sub-h">지역에 따른 차이</h5>' + li([
         regTxt,
@@ -591,25 +592,86 @@
   }
 
   // ───────── 06 위험 ─────────
-  function renderRisk() {
-    const rk = res.rk, co = res.co;
-    const short = rk.p80 > rk.contPct;
-    const lv = { bad: '높음', warn: '중간', ok: '낮음' };
-    const list = rk.list.map((r, i) =>
-      '<article class="chk-card is-' + r.level + '"><div class="chk-head"><h4><span class="rk-n">' + (i + 1) + '</span>' + esc(r.name) + '</h4><span class="pill is-' + r.level + '">' + lv[r.level] + '</span></div>' +
-      '<div class="rk-meta">' + r.cat + ' · 가능성 ' + Math.round(r.p * 100) + '% · 비용 +' + r.c[0] + '~' + r.c[1] + '% · 지연 ' + r.dl[0] + '~' + r.dl[1] + '개월</div>' +
-      '<p class="chk-why">이 계획안에서 걸리는 이유: ' + esc(r.why) + '.</p><p class="chk-fix"><b>대응</b>' + esc(r.act) + '</p></article>').join('');
-    $('tab-risk').innerHTML =
-      '<p class="lead">이 계획안의 조건에서 예상되는 위험은 ' + rk.list.length + '가지이고, 그중 높은 위험이 <b>' + rk.high + '건</b>, 중간이 ' + rk.mid + '건입니다. ' +
-      (short ? '위험이 겹치면 10번 중 2번은 공사비가 ' + f1(rk.p80) + '% 넘게 늘 수 있어, 잡아 둔 예비비 ' + f1(rk.contPct) + '%로는 모자랍니다.' : '잡아 둔 예비비 ' + f1(rk.contPct) + '%는 10번 중 8번의 경우(+' + f1(Math.max(0, rk.p80)) + '% 이내)를 감당합니다.') + '</p>' +
-      '<div class="tiles"><div class="tile"><small>공사비 초과 · 10번 중 8번</small><b>+' + f1(Math.max(0, rk.p80)) + '%</b><span>약 ' + won(co.total * Math.max(0, rk.p80) / 100) + ' 이내</span></div>' +
-      '<div class="tile"><small>공기 지연 · 10번 중 8번</small><b>+' + f1(rk.d80) + '개월</b><span>절반의 경우 +' + f1(rk.d50) + '개월 이내</span></div>' +
-      '<div class="tile"><small>위험 기대 비용</small><b>' + won(rk.expected) + '</b><span>가능성 × 영향의 합</span></div></div>' +
-      '<div class="card"><h4>가능성과 영향</h4>' + C.matrix(rk.list) + '<p class="cap">번호는 아래 목록과 같습니다. 오른쪽 위로 갈수록 먼저 대비해야 합니다.</p></div>' +
-      '<div class="card"><h4>위험이 겹쳤을 때 공사비가 얼마나 늘어나는가</h4>' + C.hist(rk) + '<p class="cap">위험마다 일어날지 말지를 4,000번 무작위로 뽑아 더한 모의 결과입니다. 계획 단계 견적 오차(±4%)도 넣었습니다. 실측 통계가 아니라 가정에 따른 시뮬레이션입니다.</p></div>' +
-      '<div class="checks">' + list + '</div>';
+  function riskBasis() {
+    const rk = res.rk, RR = D.RISKREF, DE = RR.delay, SF = RR.safety, co = res.co;
+    const li = (a) => '<ul class="srcs">' + a.map((x) => '<li>' + x + '</li>').join('') + '</ul>';
+    const dRows = [['change', '설계 변경'], ['winter', '겨울철 공사 중지'], ['ground', '지반 조건 차이·묻힌 장애물·굴착 방법 변경'], ['supply', '발주자가 대 주는 자재의 지연'], ['weather', '폭염·비'], ['other', '그 밖의 사유']]
+      .map((r) => '<tr><th scope="row">' + r[1] + '</th><td class="num">' + DE[r[0]][0] + '건 · ' + Math.round(DE[r[0]][0] / DE.n * 100) + '%</td><td class="num">' + Math.round(DE[r[0]][1] / DE[r[0]][0]) + '일</td><td>계산에 넣음</td></tr>').join('') +
+      DE.out.map((r) => '<tr><th scope="row">' + r[0] + '</th><td class="num">' + r[1] + '건 · ' + Math.round(r[1] / DE.n * 100) + '%</td><td class="num">' + Math.round(r[2] / r[1]) + '일</td><td>넣지 않음(사업 위험)</td></tr>').join('');
+    const defects = RR.defects.types.map((t) => t[0] + ' ' + f1(t[1]) + '%').join(', ');
+    return '<details class="fold" style="margin-top:10px"><summary>위험 계산의 기준과 출처</summary><div style="padding:12px 14px">' +
+      '<h5 class="sub-h" style="margin-top:0">다루는 범위</h5>' + li([
+        '공사비 초과, 공기 지연, 안전사고, 품질 문제 가운데 계획안과 고른 공법에서 나오는 것만 다룹니다',
+        '넣지 않은 것: 인허가 지연, 민원, 예산·자금 부족, 공사 부지 미확보, 문화재 발굴, 발주자의 사업 계획 변경. 실적에서는 이런 사유의 지연도 큽니다(아래 표)',
+        '수치는 공공 건축 실적에서 가져왔습니다. 민간 공사는 계약 방식과 관리 수준에 따라 다를 수 있습니다'
+      ]) +
+      '<h5 class="sub-h">공사비</h5>' + li([
+        '견적 자체의 흩어짐: 조달청 「공공건축물공사비정보」 1,226건에서 유형·연도·지역·규모가 같을 때 ㎡당 공사비가 흩어진 정도입니다. 비율의 로그 표준편차가 전체 ' + RR.costSD.all + ', 5천㎡ 미만 ' + RR.costSD.small + ', 1만㎡ 이상 ' + RR.costSD.large + '이고, 이 계획안에는 ' + rk.sigma + '를 썼습니다. 실제 건물 10개 중 8개가 예측값의 0.82~1.24배 안에 있었습니다',
+        '공사 중 설계 변경: 예정가격 100억 원 이상 공공·문화체육시설을 조사한 연구에서 건당 ' + RR.change.perProject + '회의 설계 변경으로 공사비가 평균 ' + RR.change.total + '% 늘었습니다. 한 번에 ' + RR.change.each + '%씩 늘어난다고 보고 횟수를 무작위로 뽑았습니다',
+        '같은 주제의 다른 자료와 견준 결과: 1991~2004년 100억 원 이상 공공 공사 1,433건 가운데 주택 541건은 평균 +' + RR.change.house + '%(5.6회)였고, 토목은 11~33%였습니다. 2018~2022년 지자체 공공 건축 13건은 물가·민원·발주자 요구를 모두 합쳐 평균 +' + RR.change.big13 + '%였습니다. 표본이 작고 큰 사업 위주라 기준으로 쓰지 않고 위쪽 참고값으로만 봤습니다',
+        '이 계획안의 조건 배율 ' + rk.mC.toFixed(2) + '배는 가정입니다. 비정형 비율, 천장 속 여유 부족, 전이 구조, 지하 3층 이상, 지반 조사 방법에 따라 0.6~1.8배 사이에서 정했습니다',
+        '물가: 조달청 자료에서 구한 연도별 공사비 수준이 2016~2025년에 해마다 ' + RR.price.rates.map((v) => (v > 0 ? '+' : '') + v).join(', ') + '% 달라졌습니다(평균 ' + RR.price.mean + '%, 가운데 값 ' + f1(RR.price.median) + '%). 이 10개에서 무작위로 뽑아 지금 잡은 연 ' + f1(S.rEsc) + '%와의 차이를 계산했습니다. 해마다 서로 무관하다고 본 단순화입니다',
+        '지연에 따른 현장 관리비: 늦어진 달수 × 현장관리비(월 ' + f1(S.rMon) + '%)',
+        '공공 공사의 계약금액은 발주 전 조사금액의 약 ' + Math.round(RR.bid * 100) + '%였습니다(조달청 4,898건의 가운데 값). 이 앱의 단가는 조사금액 수준에 맞춘 것이라, 경쟁 입찰을 거치면 계약금액은 이보다 낮아질 수 있습니다'
+      ]) +
+      '<h5 class="sub-h">공기</h5><div class="tblwrap"><table class="tbl"><thead><tr><th>공기 연장 사유(공공 건축 ' + DE.n + '건)</th><th class="num">발생</th><th class="num">생기면 평균</th><th>이 앱에서</th></tr></thead><tbody>' + dRows + '</tbody></table></div>' + li([
+        '조달청이 관리한 공공 건축 ' + DE.n + '건(2014~2018년 준공)의 공기 연장 사유를 분석한 논문(한국건설관리학회 논문집 22권 3호, 2021)의 표에서 건수와 일수를 가져왔습니다. ' + DE.extended + '건이 연장됐고 사업당 평균 약 ' + Math.round(DE.days / DE.n) + '일이었습니다',
+        '사유마다 발생 비율을 가능성으로, 평균 일수를 지수분포의 평균으로 써서 4,000번 뽑았습니다. 계획안 조건에 따른 배율(지하 층수, 지반, 지반 조사 방법, 공장 제작 비중)은 가정입니다',
+        '겨울철 공사 중지는 공정표에 이미 넣은 겨울 손실을 뺀 일수만 더합니다. 이 실적은 기상 비작업일을 공사 기간에 넣도록 한 공사기간 산정기준(2018년 12월 제정 예고)이 나오기 전에 계약한 공사들이라, 지금 기준으로 잡은 공정에서는 이보다 덜할 수 있습니다',
+        '대조: 공공·문화체육시설 연구에서는 공기가 평균 25.3% 늘었고, 지자체 13건은 33.9% 늘었습니다. 이 앱의 결과는 예산·부지·문화재 사유를 뺀 값이라 이보다 작게 나옵니다'
+      ]) +
+      '<h5 class="sub-h">안전</h5>' + li([
+        '투입 인력 = 노무비 ÷ 1인 연간 임금. 노무비는 공사비(부가세 별도)의 ' + Math.round(SF.laborShare * 100) + '%(조달청 자료의 원가 구성), 임금은 대한건설협회 2026년 하반기 건설업 임금실태조사의 전체 직종 일 평균 ' + int(SF.wage) + '원, 한 해 ' + SF.days + '일 일한다고 가정했습니다',
+        '재해율 ' + SF.injury + '%와 사고사망만인율 ' + SF.fatal + '‱는 고용노동부 2024년 산업재해 통계의 건설업 평균입니다(사고 사망 328명 ÷ 종사자 약 208만 명). 시공능력 상위 10개사의 2024년 값은 재해율 ' + SF.bigInjury + '%, 사고사망만인율 ' + SF.bigFatal + '‱로 더 낮습니다',
+        '이 값은 건설업 평균을 이 건물의 투입 인력에 곱한 것일 뿐, 이 계획안의 높이·굴착 깊이·공법에 따른 차이는 숫자에 넣지 못했습니다. 그 차이는 아래 등급 항목으로 봅니다',
+        '사망사고가 나면 작업이 멈춘다고 보고 ' + SF.stopDays + '일을 더했습니다. 이 일수는 가정입니다'
+      ]) +
+      '<h5 class="sub-h">품질</h5>' + li([
+        '건물 한 동에서 하자가 생길 확률을 주는 공개 자료를 찾지 못해 품질 항목은 등급으로만 둡니다',
+        '참고: 국토교통부 하자심사분쟁조정위원회가 2021년부터 2026년 2월까지 심사한 공동주택 ' + int(RR.defects.n) + '건 중 ' + RR.defects.ok + '%가 하자로 판정됐고, 유형은 ' + defects + ' 순이었습니다'
+      ]) +
+      '<h5 class="sub-h">등급 항목을 정하는 방법</h5>' + li([
+        '흙막이 변형, 추락, 양중 사고, 동바리, 처짐, 간섭 같은 항목은 실적 수치가 없어 계획안의 조건(깊이, 높이, 스팬, 층고)과 고른 공법으로 가능성 등급과 영향 등급을 매깁니다. 등급을 매기는 식은 이 앱의 가정이고, 위의 금액·기간 계산에는 넣지 않았습니다'
+      ]) + '</div></details>';
   }
 
+  function renderRisk() {
+    const rk = res.rk, co = res.co, sc = res.sc, a = rk.amt, sf = rk.safety;
+    const lv = { bad: '높음', warn: '중간', ok: '낮음' };
+    const up = (v) => (v >= a.now ? '+' : '−') + f1(Math.abs(v / a.now - 1) * 100) + '%';
+    const cover = Math.round(rk.cover * 10);
+    const endAt = (mo) => { const e = A.monthOf(sc.start, Math.round(sc.total + mo * A.DAY) - 1); return e.y + '.' + String(e.m).padStart(2, '0'); };
+    const card = (r, n) => '<article class="chk-card is-' + r.level + '"><div class="chk-head"><h4>' + (n ? '<span class="rk-n">' + n + '</span>' : '') + esc(r.name) + '</h4><span class="pill is-' + r.level + '">' + esc(r.kind === 'data' ? r.tag : lv[r.level]) + '</span></div>' +
+      '<div class="rk-meta">' + esc(r.cat) + ' · ' + (r.kind === 'data' ? esc(r.meta) : '가능성 등급 ' + C.GRADE[r.pl - 1] + ' · 영향 등급 ' + C.GRADE[r.il - 1]) + '</div>' +
+      (r.basis ? '<p class="chk-why"><b>자료</b> ' + esc(r.basis) + '</p>' : '') +
+      '<p class="chk-why">이 계획안에서: ' + esc(r.why) + '.</p><p class="chk-fix"><b>대응</b>' + esc(r.act) + '</p></article>';
+    const data = rk.list.filter((r) => r.kind === 'data'), grade = rk.list.filter((r) => r.kind === 'grade');
+    const links = rk.links.length ? '<h3 class="sec">고른 공법이 위험에 준 영향</h3><div class="card"><div class="tblwrap"><table class="tbl tbl-kv"><thead><tr><th>단계</th><th>고른 공법</th><th>위험에 준 영향</th></tr></thead><tbody>' +
+      rk.links.map((l) => '<tr><th scope="row">' + esc(l.stage) + '</th><td>' + esc(l.pick) + (l.auto ? ' <span class="sub">권장</span>' : '') + '</td><td>' + (l.dir > 0 ? '▲ ' : '▼ ') + esc(l.text) + '</td></tr>').join('') +
+      '</tbody></table></div><p class="cap">▲는 위험이 커지는 쪽, ▼는 줄어드는 쪽입니다. 배율은 이 앱의 가정입니다. 공법은 시공·공정 탭에서 바꿀 수 있습니다.</p></div>' : '';
+    $('tab-risk').innerHTML =
+      '<p class="lead">실적 자료로 4,000번 모의 계산을 하면, 이 계획안의 공사비는 10번 중 8번 <b>' + won(a.p80) + '</b> 안에 들어오고 공기는 10번 중 8번 <b>' + f1(rk.d80) + '개월</b> 안에서 늦어집니다. ' +
+      '잡아 둔 예비비 ' + f1(rk.contPct) + '%로 감당되는 경우는 10번 중 ' + cover + '번쯤입니다.' + (rk.high || rk.mid ? ' 이 계획안의 조건 때문에 평균보다 커진 항목은 ' + (rk.high ? '높음 ' + rk.high + '건, ' : '') + '중간 ' + rk.mid + '건입니다.' : '') + '</p>' +
+      '<div class="tiles"><div class="tile"><small>공사비 · 10번 중 8번은</small><b>' + won(a.p80) + ' 이내</b><span>지금 계산 ' + won(a.now) + '보다 ' + up(a.p80) + ' · 절반은 ' + won(a.p50) + ' 이내 · 10번 중 1번은 ' + won(a.p90) + ' 넘음</span></div>' +
+      '<div class="tile"><small>공기 지연 · 10번 중 8번은</small><b>+' + f1(rk.d80) + '개월</b><span>이내로 늦어짐 · 준공 ' + endAt(0) + ' → ' + endAt(rk.d80) + ' · 절반은 +' + f1(rk.d50) + '개월 이내</span></div>' +
+      '<div class="tile"><small>안전 · 건설업 평균이면</small><b>재해 ' + f1(sf.injuries) + '명</b><span>사망사고 가능성 ' + f1(sf.pFatal * 100) + '% · 투입 인력 ' + int(sf.manYears) + '명·년</span></div></div>' +
+      '<h3 class="sec">공사비가 달라지는 폭</h3>' +
+      '<div class="card"><h4>무엇이 공사비를 얼마나 흔드는가</h4>' + C.ranges(rk.factors, rk.contPct) + '<p class="cap">막대는 10번 중 8번이 들어오는 범위, 점은 가운데 값입니다. 기준(0%)은 예비비를 뺀 공사비 ' + won(a.base) + '입니다. 견적 자체의 흩어짐이 가장 크고, 설계가 구체화될수록 줄어듭니다.</p></div>' +
+      '<div class="card"><h4>모두 합쳤을 때의 분포</h4>' + C.hist(rk) + '<p class="cap">4,000번의 결과를 5% 간격으로 센 것입니다. 실적 수치가 있는 요인만 넣었고, 아래 등급 항목은 넣지 않았습니다.</p></div>' +
+      '<h3 class="sec">공기가 늦어지는 사유</h3>' +
+      '<div class="card"><h4>사유별 가능성과 생겼을 때의 평균 일수</h4>' + C.delays(rk.delays) + '<p class="cap">공공 건축 110건의 공기 연장 실적에 이 계획안의 조건을 반영한 값입니다. 여러 사유가 겹치면 더해집니다. 평균은 +' + f1(rk.dMean) + '개월, 10번 중 1번은 +' + f1(rk.d90) + '개월을 넘습니다.</p></div>' +
+      '<h3 class="sec">안전</h3>' +
+      '<div class="card"><div class="tblwrap"><table class="tbl"><thead><tr><th>기준</th><th class="num">재해자</th><th class="num">사망사고 가능성</th></tr></thead><tbody>' +
+      '<tr><th scope="row">건설업 평균<div class="sub">재해율 ' + D.RISKREF.safety.injury + '% · 사고사망만인율 ' + D.RISKREF.safety.fatal + '‱</div></th><td class="num"><b>' + f1(sf.injuries) + '명</b></td><td class="num"><b>' + f1(sf.pFatal * 100) + '%</b></td></tr>' +
+      '<tr><th scope="row">상위 10개 건설사 수준<div class="sub">재해율 ' + D.RISKREF.safety.bigInjury + '% · 사고사망만인율 ' + D.RISKREF.safety.bigFatal + '‱</div></th><td class="num">' + f1(sf.big.injuries) + '명</td><td class="num">' + f1(sf.big.pFatal * 100) + '%</td></tr>' +
+      '</tbody></table></div><p class="cap">사망사고 가능성은 공사 중 한 번 이상 날 가능성입니다. 공사 기간 전체에 들어가는 인력 약 ' + int(sf.manYears) + '명·년(노무비 ÷ 연간 임금)에 통계의 비율을 곱했습니다. 건물이 크고 공사가 길수록 커지는 값이고, 이 계획안의 높이나 공법에 따른 차이는 아래 등급 항목에서 봅니다.</p></div>' +
+      links +
+      '<h3 class="sec">실적 수치가 있는 항목 ' + data.length + '가지</h3><div class="checks">' + data.map((r) => card(r)).join('') + '</div>' +
+      (grade.length ? '<h3 class="sec">자료가 없어 등급으로만 본 항목 ' + grade.length + '가지</h3>' +
+        '<div class="card"><h4>가능성 등급과 영향 등급</h4>' + C.matrix(grade) + '<p class="cap">번호는 아래 목록과 같습니다. 오른쪽 위로 갈수록 먼저 대비해야 합니다. 등급은 계획안의 조건과 고른 공법으로 매긴 것이고 금액·기간 계산에는 넣지 않았습니다.</p></div>' +
+        '<div class="checks">' + grade.map((r, i) => card(r, i + 1)).join('') + '</div>' : '') +
+      riskBasis();
+  }
   function renderAll() {
     renderHeader();
     renderVerdicts();

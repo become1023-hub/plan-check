@@ -923,6 +923,8 @@
   }
 
   // ───────────────────────── 위험 ─────────────────────────
+  // 범위: 공사비 초과, 공기 지연, 안전사고, 품질. 인허가·민원·자금 같은 사업 위험은 넣지 않는다.
+  // 수치는 실적 자료(D.RISKREF)에서 가져오고, 자료가 없는 항목은 등급으로만 둔다(모의 계산에 넣지 않음).
   function rng(seed) {
     let a = seed >>> 0;
     return function () {
@@ -934,62 +936,165 @@
   }
   function risks(f, s, ev) {
     const { use, sys, soil, env } = ctx(f, s);
-    const d = ev.d, sc = ev.sc;
+    const d = ev.d, sc = ev.sc, co = ev.co, P = d.plan, RR = D.RISKREF;
     const urban = s.site === 'urban';
-    const R = [];
-    const add = (id, cat, name, p, c, dl, why, act) => { if (p >= 0.03) R.push({ id, cat, name, p: clamp(p, 0.03, 0.8), c, dl, why, act }); };
     const rcLike = !!sys.wet;
-    if (f.nBelow >= 1) add('retain', '안전', '흙막이 변형과 인접 지반 침하', 0.05 + 0.04 * f.nBelow + (soil.soft ? 0.12 : 0) + (s.adjacent ? 0.1 : 0) + (s.water ? 0.05 : 0), [0.5, 3], [0.5, 3], '굴착 깊이 ' + r1(d.depth) + ' m' + (s.adjacent ? ', 인접 건물 근접' : '') + (soil.soft ? ', 연약 지반' : ''), '계측(경사계·지하수위계)을 설치하고 굴착 단계별 관리 기준을 정합니다.');
-    if (f.nBelow >= 2 && (s.water || soil.soft)) add('water', '공기', '지하수 유입과 차수 실패', 0.12 + 0.05 * f.nBelow, [0.3, 1.5], [0.5, 2], '지하 ' + f.nBelow + '개 층, 지하수위 높음', '차수 성능이 있는 흙막이 벽과 영구 배수 또는 부력 방지 앵커를 설계에 반영합니다.');
-    if (f.nBelow >= 1 && soil.rock) add('rock', '민원', '암반 굴착 지연과 소음·진동 민원', 0.4, [0.3, 1.2], [0.5, 2], '암반 지반에 지하 ' + f.nBelow + '개 층', '무진동 파쇄 공법 비용과 기간을 미리 잡습니다.');
-    if (soil.soft) add('settle', '품질', '부등 침하와 말뚝 시공 오차', 0.15, [0.5, 2], [0.5, 2], '연약 지반', '지반 조사 지점을 늘리고 말뚝 재하 시험을 계획합니다.');
-    if (f.H >= 10) add('fall', '안전', '고소 작업 추락·낙하물', Math.min(0.5, 0.05 + f.H / 400), [0.2, 1], [0.3, 2], '높이 ' + r1(f.H) + ' m, 외부 작업 면적 ' + int(f.envArea) + ' ㎡', '외부 수직 보호망과 선행 안전 난간을 공정표에 넣습니다. 중대재해가 나면 작업이 중지됩니다.');
-    if (d.cranes >= 1 && f.nAbove >= 10) add('crane', '안전', '타워크레인 사고와 양중 지연', 0.05 + (urban ? 0.05 : 0) + 0.02 * d.cranes, [0.2, 1], [0.3, 1.5], '타워크레인 ' + d.cranes + '대' + (urban ? ', 도심 대지' : ''), '설치·상승·해체 작업일과 풍속 기준을 관리합니다.');
-    if (rcLike && f.fhMax >= 5) add('shore', '안전', '높은 동바리 붕괴(타설 중)', clamp(0.04 + 0.025 * (f.fhMax - 5), 0.04, 0.25), [0.5, 2.5], [1, 4], f.fhMaxFloor + ' 층고 ' + r1(f.fhMax) + ' m', '시스템 동바리 구조 검토와 분할 타설, 또는 데크·프리캐스트로 대체합니다.');
-    if (sys.id === 'flat') add('punch', '품질', '무량판 전단 보강 누락·뚫림 전단', 0.08, [0.5, 3], [1, 4], '무량판 구조', '기둥 주변 전단 보강근을 배근 검측 필수 항목으로 지정합니다.');
-    if (d.sp.max > sys.ecoHi * 1.3 || f.cant > sys.cantOk + 1.5) add('deflect', '품질', '긴 스팬·캔틸레버의 처짐과 진동', clamp(0.1 + 0.02 * Math.max(d.sp.max - sys.ecoHi, f.cant - sys.cantOk), 0.1, 0.35), [0.3, 2], [0.5, 2], '최대 스팬 ' + r1(d.sp.max) + ' m' + (f.cant > 0.6 ? ', 캔틸레버 ' + r1(f.cant) + ' m' : ''), '캠버와 단계별 처짐 계측을 계획하고, 마감 전에 처짐을 확인합니다.');
-    if (f.transfers > 0) add('transfer', '품질', '전이층 시공 복잡(고밀도 배근·매스 콘크리트)', clamp(0.15 + 0.3 * f.transferRatio, 0.15, 0.35), [0.2, 1], [0.3, 1.5], '받침 없는 기둥 ' + f.transfers + '개', '전이보 배근 상세를 3D로 검토하고 수화열 관리 계획을 세웁니다.');
-    if (rcLike && sc.winterDays >= 30) add('winter', '공기', '동절기 콘크리트 품질 저하와 지연', 0.35, [0.1, 0.6], [0.3, 1.2], '골조 기간 중 ' + Math.round(sc.winterDays / 30) + '개월이 12~2월', '보온 양생 비용을 잡고, 가능하면 착공 시기를 조정합니다.');
-    if (sc.rainEarth >= 20) add('rain', '공기', '장마·집중호우로 토공 지연', 0.4, [0.1, 0.4], [0.3, 1], '터파기·기초가 7~8월과 겹침', '배수 계획과 사면 보호를 준비합니다.');
-    add('price', '원가', '자재비·환율 변동', sys.mat === 'steel' || sys.mat === 'src' ? 0.34 : 0.3, sys.mat === 'steel' ? [1, 4.5] : [0.8, 4], [0, 0.5], '공사 기간 ' + Math.round(sc.months) + '개월, ' + sys.short + ' 중심', '주요 자재는 조기 발주하고, 계약에 물가 변동 조정 조항을 둡니다.');
-    add('labor', '원가', '인력 수급과 노무비 상승', 0.3, [0.5, 2], [0.3, 1], '골조·마감 숙련공 의존', '건식·공장 제작 비중을 높여 현장 인력 의존을 줄입니다.');
-    if (f.irr > 0.15) add('irr', '품질', '비정형 부위 재시공·물량 증가', clamp(0.2 + 0.5 * f.irr, 0.2, 0.6), [0.5, 3], [0.5, 2], '비정형 부재 ' + Math.round(f.irr * 100) + '%', '목업을 만들고 3D 모델로 제작도를 검토합니다.');
-    if (d.clearMargin < 0.15) add('clash', '품질', '층고 여유 부족으로 구조·설비 간섭', d.clearMargin < 0 ? 0.5 : d.clearMargin < 0.1 ? 0.3 : 0.22, [0.5, 2.5], [0.5, 2], '천장고 여유 ' + Math.round(d.clearMargin * 1000) + ' mm', '설비 주 경로와 보 관통 위치를 설계 단계에서 확정합니다.');
-    else add('change', '원가', '설계 변경(구조·설비 미반영분)', 0.25, [0.3, 1.5], [0.3, 1.5], '계획안 단계라 구조·설비 상세가 아직 없음', '실시설계 전에 구조·설비 협의를 거쳐 층고와 코어를 확정합니다.');
-    if (urban) add('claim', '민원', '소음·분진·교통 민원과 작업 시간 제한', 0.5, [0.2, 1], [0.5, 2], '도심 밀집지', '공사 차량 동선과 작업 시간대를 사전에 협의합니다.');
+    const gfa = f.gfaA + f.gfaB;
+    const B0 = co.build - co.cont; // 예비비를 뺀 공사비: 초과율의 기준
+    const R = [], links = [];
+    const pick = (k) => (P[k] ? P[k].id : '');
+    const link = (k, text, dir) => { if (P[k]) links.push({ stage: P[k].stage.name, pick: P[k].opt.n, auto: P[k].auto, text, dir }); };
+    const X = (m) => '×' + r2(m);
+
+    // ── 1 실적 자료로 수치를 정한 요인 ──
+    // 견적의 흩어짐: 같은 유형·연도·지역·규모의 공공 건축물 사이에서 ㎡당 공사비가 흩어진 정도(로그 표준편차)
+    const sigma = gfa < 5000 ? RR.costSD.small : gfa >= 10000 ? RR.costSD.large : RR.costSD.all;
+    // 공사 중 설계 변경: 실적 평균 횟수 × 계획안 조건 배율(배율은 가정)
+    const geo = pick('geo') || 'boring', clash = d.clearMargin < 0.15;
+    const gF = geo === 'pit' ? 1.6 : geo === 'boringGeo' ? 0.6 : 1;
+    const mC = clamp(1 + 0.8 * f.irr + (clash ? 0.2 : 0) + (f.transfers > 0 ? 0.15 : 0) + (f.nBelow >= 3 ? 0.15 : 0) + (geo === 'pit' ? 0.15 : geo === 'boringGeo' ? -0.1 : 0) - (f.irr < 0.08 && f.rep >= 0.8 ? 0.15 : 0), 0.6, 1.8);
+    const lamC = RR.change.perProject * mC;
+    if (geo !== 'boring') link('geo', '지반·지하 조건 차이 가능성 ' + X(gF) + ', 설계 변경 횟수 ' + (geo === 'pit' ? '+0.15' : '−0.10'), geo === 'pit' ? 1 : -1);
+    // 물가: 기준 시점부터 돈이 나가는 시점(공사 중간쯤)까지의 햇수. 지난 10년의 해마다 상승률에서 뽑는다
+    const pb = parseYM(D.PRICE_BASE);
+    const Tc = Math.max(0.25, ((sc.start.y - pb.y) * 12 + (sc.start.m - pb.m) + sc.months * 0.55) / 12);
+    const PR = RR.price.rates;
+    // 안전: 노무비 ÷ 연간 임금 = 연인원, 여기에 건설업 평균 재해율·사고사망만인율
+    const SF = RR.safety;
+    const manYears = (co.base - co.cont) * SF.laborShare / (SF.wage / 10000 * SF.days);
+    const pFatal = 1 - Math.exp(-manYears * SF.fatal / 10000), injuries = manYears * SF.injury / 100;
+    // 공기 지연 사유: 공공 건축 110건의 발생률·평균 일수 × 계획안 조건 배율(배율은 가정)
+    const DE = RR.delay, evs = [];
+    const dAdd = (key, name, mult, days, why, act) => {
+      const src = DE[key], p = clamp(src[0] / DE.n * mult, 0, 0.9);
+      if (p > 0.005 && days > 5) evs.push({ id: key, name, p, days, base: src[0], mult, why, act });
+    };
+    const mean = (key) => DE[key][1] / DE[key][0];
+    dAdd('change', '공사 중 설계 변경', clamp(mC, 0.7, 1.4), mean('change'), '계획안 단계라 구조·설비 상세가 아직 없고' + (f.irr > 0.15 ? ' 비정형 부위가 ' + Math.round(f.irr * 100) + '%이며' : '') + (clash ? ' 천장 속 여유가 부족해' : '') + ' 시공 중에 도면이 바뀔 가능성이 있습니다. 발주자 요구로 바뀌는 경우도 이 실적에 섞여 있습니다', '실시설계 전에 구조·설비와 층고·코어·주 경로를 확정하고, 3D 모델로 간섭을 미리 잡습니다.');
+    // 겨울: 바깥에서 하는 토공·기초·골조가 추운 달(하루 평균 5℃ 미만이 보름 이상)에 걸리는지 본다.
+    // 공정표에 이미 넣은 겨울 손실(보양으로 느려진 날 + 혹한 비작업일)은 뺀다
+    let coldIn = sc.winterAdd || 0, coldOut = 0;
+    for (const m of sc.cal || []) if ((m.cls === 'frame' || m.cls === 'earth') && m.avg5 >= 15) { coldOut++; if (m.el && m.el.cold) coldIn += m.el.cold; }
+    const wOn = coldOut >= 1, wDays = Math.max(0, mean('winter') - coldIn), wStop = pick('winter') === 'stop' && sc.winterDays >= 30;
+    dAdd('winter', '겨울철 공사 중지', wOn ? (rcLike ? 1 : 0.6) : 0.3, wDays, wOn ? '토공·기초·골조 기간 중 ' + coldOut + '개월이 추운 달에 걸립니다. 실적 평균 ' + Math.round(mean('winter')) + '일에서 공정표에 이미 넣은 겨울 손실 ' + Math.round(coldIn) + '일을 뺐습니다' + (rcLike ? '' : '. 콘크리트 골조가 아니라 실적 평균의 0.6배로 봤습니다') : '토공·기초·골조가 추운 달에 걸리지 않아 실적 평균의 0.3배로 봤습니다', '착공 시기를 조정해 기초와 저층 골조가 한겨울을 피하게 하거나, 겨울에 걸리는 층을 공장 제작 부재로 바꿉니다.');
+    if (P.winter && sc.winterDays >= 30) link('winter', wStop ? '중지 기간을 공정표에 이미 넣어 추가 지연 위험이 ' + (wDays > 5 ? '평균 ' + Math.round(wDays) + '일로 줄어듦' : '없음') : '공정표에는 능률 저하만 넣어, 한파가 길면 멈출 위험이 남음(평균 ' + Math.round(wDays) + '일)', wStop ? -1 : 1);
+    const gm = (f.nBelow === 0 ? 0.4 : 1 + 0.25 * (f.nBelow - 1)) * (soil.soft ? 1.4 : 1) * (soil.rock ? 1.3 : 1) * gF;
+    dAdd('ground', '지반·지하 조건이 조사와 다름', gm, mean('ground'), (f.nBelow > 0 ? '지하 ' + f.nBelow + '개 층(약 ' + r1(d.depth) + ' m)을 파는 동안 ' : '기초를 파는 동안 ') + '예상과 다른 지층, 묻힌 장애물, 지하수를 만날 수 있습니다' + (P.geo ? '. 지반 조사는 ' + P.geo.opt.n + '로 계획했습니다' : ''), '시추 지점을 늘리고 물리탐사를 함께 해 구멍 사이의 지층 변화를 확인합니다. 시공·공정 탭의 지반 조사 방법을 바꾸면 이 가능성이 달라집니다.');
+    const fab = sys.mat === 'steel' || sys.mat === 'src' || sys.id === 'pc' || sys.id === 'modular', unitEnv = pick('env') === 'unit', preFin = pick('fin') === 'prefab';
+    const sm = 1 + (fab ? 0.3 : 0) + (unitEnv ? 0.2 : 0) + (preFin ? 0.1 : 0);
+    dAdd('supply', '자재·공장 제작품 납품 지연', sm, mean('supply'), sm > 1 ? '공장에서 만들어 오는 부재(' + [fab ? '골조' : '', unitEnv ? '유닛 외장' : '', preFin ? '욕실·설비 모듈' : ''].filter(Boolean).join('·') + ')의 비중이 커 제작·운반 일정에 묶입니다' : '주요 자재가 제때 들어오지 않으면 뒤 공정이 밀립니다. 실적은 발주자가 대 주는 자재(관급 자재)의 지연입니다', '제작 기간이 긴 자재는 골조 착수 전에 발주하고 승인 도면 일정을 공정표에 넣습니다.');
+    if (unitEnv) link('env', '납품 지연 가능성 +0.2배(공장 제작 일정에 묶임)', 1);
+    if (preFin) link('fin', '납품 지연 가능성 +0.1배(공장 제작 일정에 묶임)', 1);
+    dAdd('weather', '예상보다 나쁜 날씨', 1, mean('weather'), '평년 기상으로 잡은 비작업일보다 비·폭염이 많은 해가 있습니다', '토공과 골조가 장마·한여름에 몰리지 않게 착공 시기를 잡습니다.');
+    dAdd('other', '그 밖의 사유', 1, mean('other'), '실적에서 따로 분류되지 않은 사유입니다', '공정표에 여유 기간을 둡니다.');
+    if (pFatal > 0.005) evs.push({ id: 'fatal', name: '사망사고로 인한 작업 중지', p: pFatal, days: SF.stopDays, base: 0, mult: 1, why: '투입 인력 약 ' + int(manYears) + '명·년에 건설업 평균 사고사망만인율 ' + SF.fatal + '‱를 곱한 값입니다. 중지 기간 ' + SF.stopDays + '일은 가정입니다', act: '추락·끼임·무너짐 위험 작업을 공정표에 표시하고 작업 전 점검을 합니다.' });
+
+    // ── 2 모의 계산: 실적 수치가 있는 요인만 ──
+    const N = 4000, rand = rng(20261226);
+    const nrm = () => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
+    const expo = (m) => -Math.log(1 - rand()) * m;
+    const pois = (lam) => { const L = Math.exp(-lam); let k = 0, p = 1; do { k++; p *= rand(); } while (p > L && k < 60); return k - 1; };
+    const A4 = () => new Float64Array(N);
+    const over = A4(), delay = A4(), fa = { est: A4(), change: A4(), price: A4(), time: A4() };
+    const tRate = (s.rMon / 100) * co.direct / B0 * 100; // 한 달 지연의 간접비(%)
+    for (let i = 0; i < N; i++) {
+      const ef = Math.exp(sigma * nrm());
+      let g = 0; for (let k = pois(lamC); k > 0; k--) g += Math.min(25, expo(RR.change.each));
+      let pr = 0; for (let t = Tc; t > 0; t -= 1) pr += Math.min(1, t) * (PR[Math.floor(rand() * PR.length)] - s.rEsc);
+      let days = 0; for (const x of evs) if (rand() < x.p) days += expo(x.days);
+      const mo = days / DAY, tm = mo * tRate;
+      over[i] = (ef * (1 + g / 100) - 1) * 100 + pr + tm; delay[i] = mo;
+      fa.est[i] = (ef - 1) * 100; fa.change[i] = g; fa.price[i] = pr; fa.time[i] = tm;
+    }
+    const sorted = (a) => Array.from(a).sort((x, y) => x - y);
+    const q = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(arr.length * p))];
+    const avg = (a) => { let t = 0; for (const v of a) t += v; return t / a.length; };
+    const so = sorted(over), sd = sorted(delay);
+    const FN = { est: '견적 자체의 흩어짐', change: '공사 중 설계 변경', price: '물가 변동', time: '지연에 따른 현장 관리비' };
+    const factors = Object.keys(fa).map((k) => { const a = sorted(fa[k]); return { id: k, name: FN[k], lo: q(a, 0.1), mid: q(a, 0.5), hi: q(a, 0.9), mean: avg(a) }; });
+    factors.push({ id: 'all', name: '모두 합친 결과', lo: q(so, 0.1), mid: q(so, 0.5), hi: q(so, 0.9), mean: avg(so), total: true });
+    const lo = -30, hi = 70, nb = 20, bins = new Array(nb).fill(0);
+    for (const v of over) bins[clamp(Math.floor((v - lo) / (hi - lo) * nb), 0, nb - 1)]++;
+    const contPct = co.cont / B0 * 100;
+    let cov = 0; for (const v of over) if (v <= contPct) cov++;
+    const scale = co.total / co.build; // 설계·감리비와 부가세를 넣기로 했으면 같은 비율로
+    const at = (p) => B0 * (1 + p / 100) * scale;
+    const p10 = q(so, 0.1), p50 = q(so, 0.5), p80 = q(so, 0.8), p90 = q(so, 0.9);
+    const FM = {}; for (const x of factors) FM[x.id] = x;
+
+    // ── 3 목록: 실적 수치가 있는 항목 ──
+    const lvM = (m) => (m >= 1.5 ? 'bad' : m >= 1.2 ? 'warn' : 'ok');
+    const tagM = (m) => (m >= 1.2 ? '평균의 ' + r2(m) + '배' : m <= 0.8 ? '평균의 ' + r2(m) + '배' : '평균 수준');
+    const pct = (v) => (v >= 0 ? '+' : '−') + r1(Math.abs(v)) + '%';
+    R.push({ id: 'est', kind: 'data', cat: '공사비', name: FN.est, level: gfa < 5000 ? 'warn' : 'ok', tag: gfa < 5000 ? '작은 건물이라 큼' : '평균 수준', meta: '10번 중 8번 ' + pct(FM.est.lo) + ' ~ ' + pct(FM.est.hi), basis: '조달청 공공 건축물 1,226건에서 유형·연도·지역·규모가 같을 때 ㎡당 공사비가 흩어진 정도', why: '계획안 단계의 금액은 마감 수준, 설비 사양, 대지 조건처럼 아직 정해지지 않은 것에 따라 달라집니다' + (gfa < 5000 ? '. 5천㎡ 미만의 작은 건물은 흩어짐이 더 큽니다' : gfa >= 10000 ? '. 1만㎡ 이상의 큰 건물은 흩어짐이 조금 작습니다' : ''), act: '마감 등급과 주요 설비 방식을 일찍 정하고, 설계가 진행될 때마다 금액을 다시 계산합니다.' });
+    R.push({ id: 'chg', kind: 'data', cat: '공사비', name: '공사 중 설계 변경으로 인한 증액', level: lvM(mC), tag: tagM(mC), meta: '평균 ' + r1(lamC) + '회, 한 번에 공사비의 약 ' + RR.change.each + '% · 10번 중 8번 ' + pct(FM.change.lo) + ' ~ ' + pct(FM.change.hi), basis: '공공·문화체육시설(100억 원 이상) 실적: 건당 ' + RR.change.perProject + '회, 평균 +' + RR.change.total + '%' + (Math.abs(mC - 1) > 0.01 ? ' × 조건 배율 ' + r2(mC) + '(가정)' : ''), why: '도면과 현장 조건이 다르거나 도면끼리 맞지 않아 생기는 변경입니다. 발주자 요구로 바뀐 것도 이 실적에 섞여 있습니다' + (mC > 1.05 ? '. 이 계획안은 ' + [f.irr > 0.1 ? '비정형 부위' : '', clash ? '천장 속 여유 부족' : '', f.transfers > 0 ? '전이 구조' : '', f.nBelow >= 3 ? '깊은 지하' : '', geo === 'pit' ? '간이 지반 조사' : ''].filter(Boolean).join(', ') + ' 때문에 평균보다 크게 봤습니다' : ''), act: '구조·설비·건축 도면을 겹쳐 보는 검토를 실시설계에 넣고, 지반 조사를 충분히 합니다.' });
+    const prGap = RR.price.mean - s.rEsc;
+    R.push({ id: 'price', kind: 'data', cat: '공사비', name: '자재·노무비 물가 변동', level: prGap >= 2 ? 'warn' : 'ok', tag: prGap >= 2 ? '잡은 상승률이 낮음' : '평균 수준', meta: '10번 중 8번 ' + pct(FM.price.lo) + ' ~ ' + pct(FM.price.hi) + ' · 공사 중간 시점까지 약 ' + r1(Tc) + '년', basis: '조달청 자료의 연도별 공사비 수준(2015~2025): 해마다 −0.7% ~ +15.1%, 평균 ' + RR.price.mean + '%, 가운데 값 ' + r1(RR.price.median) + '%', why: '물가를 연 ' + r1(s.rEsc) + '%로 잡았지만 실제 상승률은 해마다 크게 달랐습니다. 지난 10년의 상승률에서 무작위로 뽑아 잡은 값과의 차이를 계산했습니다', act: '주요 자재는 일찍 발주하고, 계약에 물가 변동 조정 조항을 둡니다.' });
+    const evSorted = evs.slice().sort((a, b) => b.p * b.days - a.p * a.days);
+    for (const x of evSorted) R.push({ id: 'd_' + x.id, kind: 'data', cat: x.id === 'fatal' ? '안전' : '공기', name: x.name, level: x.id === 'fatal' ? 'ok' : lvM(x.mult), tag: x.id === 'fatal' ? '건설업 평균' : tagM(x.mult), p: x.p, days: x.days, meta: '가능성 ' + Math.round(x.p * 100) + '% · 생기면 평균 ' + Math.round(x.days) + '일', basis: x.id === 'fatal' ? '고용노동부 산업재해 통계(2024)' : '공공 건축 ' + DE.n + '건 중 ' + x.base + '건(' + Math.round(x.base / DE.n * 100) + '%)' + (Math.abs(x.mult - 1) > 0.01 ? ' × 조건 배율 ' + r2(x.mult) + '(가정)' : ''), why: x.why, act: x.act });
+
+    // ── 4 목록: 실적 수치가 없어 등급으로만 두는 항목 ──
+    const add = (id, cat, name, p, c, dl, why, act) => { if (p >= 0.03) R.push({ id, kind: 'grade', cat, name, p: clamp(p, 0.03, 0.8), c, dl, why, act }); };
+    for (const it of P.list) if (it.bad) add('m_' + it.stage.id, ['crane', 'wall', 'support'].indexOf(it.stage.id) >= 0 ? '안전' : '품질', it.stage.name + ': 조건에 맞지 않는 공법', 0.4, [0.5, 3], [0.5, 2], it.opt.n + '을 골랐는데, ' + it.bad, '시공·공정 탭에서 권장 공법(' + it.opts.find((o) => o.id === it.rec.id).n + ')으로 바꾸거나 보완 대책을 세웁니다.');
+    const wall = pick('wall'), sup = pick('support'), wet = s.water || soil.soft;
+    const tight = { sheet: 1, scw: 1, slurry: 1 }[wall], open = { hpile: 1, slope: 1 }[wall], stiff = { slurry: 1, cip: 1 }[wall];
+    if (f.nBelow >= 1) {
+      const wm = (wet && open ? 1.3 : 1) * (stiff ? 0.7 : 1) * (sup === 'topdown' ? 0.6 : 1) * (s.adjacent && wall === 'hpile' ? 1.2 : 1);
+      add('retain', '안전', '흙막이 변형과 인접 지반 침하', (0.05 + 0.04 * f.nBelow + (soil.soft ? 0.12 : 0) + (s.adjacent ? 0.1 : 0) + (s.water ? 0.05 : 0)) * wm, [0.5, 3], [0.5, 3], '굴착 깊이 ' + r1(d.depth) + ' m' + (s.adjacent ? ', 인접 건물 근접' : '') + (soil.soft ? ', 연약 지반' : '') + (P.wall ? ', 흙막이 벽은 ' + P.wall.opt.n : '') + (wet && open ? '(물을 막지 못해 지하수와 함께 흙이 빠질 수 있음)' : ''), '굴착 단계마다 벽의 기울기와 주변 침하를 계측하고, 기준을 넘으면 멈추는 절차를 정합니다.');
+      if (Math.abs(wm - 1) > 0.01) { if (P.wall && (stiff || (wet && open) || (s.adjacent && wall === 'hpile'))) link('wall', '흙막이 변형·침하 가능성 등급 ' + X((wet && open ? 1.3 : 1) * (stiff ? 0.7 : 1) * (s.adjacent && wall === 'hpile' ? 1.2 : 1)), stiff && !(wet && open) ? -1 : 1); if (sup === 'topdown') link('support', '흙막이 변형·침하 가능성 등급 ×0.60(바닥판이 버팀 역할)', -1); }
+    }
+    if (f.nBelow >= 2 && wet) {
+      const wm = tight ? 0.6 : open ? 1.6 : 1.1;
+      add('water', '품질', '지하수 유입과 물막이 실패', (0.12 + 0.05 * f.nBelow) * wm, [0.3, 1.5], [0.5, 2], '지하 ' + f.nBelow + '개 층, ' + (s.water ? '지하수위 높음' : '연약 지반') + (P.wall ? ', 흙막이 벽은 ' + P.wall.opt.n + (tight ? '(물을 막는 벽)' : open ? '(물을 막지 못하는 벽)' : '(말뚝 사이 틈에 차수 보강 필요)') : ''), '물을 막는 흙막이 벽과 영구 배수 또는 부력 방지 앵커를 설계에 반영합니다.');
+      link('wall', '지하수 유입 가능성 등급 ' + X(wm), tight ? -1 : 1);
+    }
+    if (f.nBelow >= 1 && soil.rock) add('rock', '공기', '암반 굴착 지연', 0.4, [0.3, 1.2], [0.5, 2], '암반 지반에 지하 ' + f.nBelow + '개 층', '무진동 파쇄 공법의 비용과 기간을 미리 잡습니다.');
+    if (soil.soft) add('settle', '품질', '부등 침하와 말뚝 시공 오차', 0.15 * (pick('found') === 'improve' ? 1.3 : 1), [0.5, 2], [0.5, 2], '연약 지반' + (P.found ? ', 기초는 ' + P.found.opt.n : ''), '지반 조사 지점을 늘리고 말뚝 재하 시험을 계획합니다.');
+    if (pick('found') === 'castpile') add('pileq', '품질', '현장타설 말뚝의 품질(구멍 벽 무너짐·바닥 찌꺼기)', 0.15, [0.3, 1.5], [0.3, 1.5], '땅속에서 콘크리트를 치기 때문에 눈으로 확인할 수 없습니다', '말뚝마다 건전도 시험을 하고 바닥 찌꺼기 처리를 검측합니다.');
+    const envM = pick('env');
+    if (f.H >= 10) {
+      const add2 = envM === 'scaffold' ? 0.05 : envM === 'gondola' ? 0.03 : envM === 'unit' ? -0.03 : 0;
+      add('fall', '안전', '높은 곳 작업의 추락·낙하물', Math.min(0.5, 0.05 + f.H / 400 + add2), [0.2, 1], [0.3, 2], '높이 ' + r1(f.H) + ' m, 외부 작업 면적 ' + int(f.envArea) + ' ㎡' + (P.env ? ', 외장은 ' + P.env.opt.n : '') + '. 떨어짐은 전체 산업 사고 사망의 ' + SF.fallShare[0] + '~' + SF.fallShare[1] + '%를 차지하는 가장 흔한 유형입니다', '외부 수직 보호망과 먼저 설치하는 안전 난간을 공정표에 넣습니다.');
+      if (add2) link('env', '추락·낙하물 가능성 등급 ' + (add2 > 0 ? '+' : '−') + Math.abs(add2 * 100) + '%p(' + (envM === 'unit' ? '외부에서 하는 작업이 줄어듦' : envM === 'scaffold' ? '비계 위 작업이 김' : '매달려 하는 작업') + ')', add2 > 0 ? 1 : -1);
+    }
+    const formM = pick('form'), lift = { acs: 1, slip: 1, table: 1 }[formM];
+    if (d.cranes >= 1 && f.nAbove >= 10) {
+      add('crane', '안전', '타워크레인·대형 거푸집 양중 사고', 0.05 + (urban ? 0.05 : 0) + 0.02 * d.cranes + (lift ? 0.03 : 0), [0.2, 1], [0.3, 1.5], P.crane.opt.n + ' ' + d.cranes + '대' + (urban ? ', 도심 대지' : '') + (lift ? ', ' + P.form.opt.n + '을 통째로 올림' : ''), '설치·상승·해체 작업일과 풍속 기준을 관리합니다.');
+      if (lift) link('form', '양중 사고 가능성 등급 +3%p(큰 거푸집을 통째로 올림)', 1);
+    }
+    if (rcLike && f.fhMax >= 5) {
+      const dm = formM === 'deck' ? 0.4 : 1;
+      add('shore', '안전', '높은 동바리 붕괴(타설 중)', clamp(0.04 + 0.025 * (f.fhMax - 5), 0.04, 0.25) * dm, [0.5, 2.5], [1, 4], f.fhMaxFloor + ' 층고 ' + r1(f.fhMax) + ' m' + (formM === 'deck' ? ', 데크플레이트라 받침 기둥이 적음' : ''), '시스템 동바리 구조 검토와 분할 타설, 또는 데크·공장 제작 부재로 대체합니다.');
+      if (formM === 'deck') link('form', '동바리 붕괴 가능성 등급 ×0.40(받침 기둥이 적음)', -1);
+    }
+    if (sys.id === 'flat') add('punch', '품질', '무량판 전단 보강 누락', 0.08, [0.5, 3], [1, 4], '무량판 구조', '기둥 주변 전단 보강근을 배근 검측 필수 항목으로 지정합니다.');
+    if (d.sp.max > sys.ecoHi * 1.3 || f.cant > sys.cantOk + 1.5) add('deflect', '품질', '긴 스팬·캔틸레버의 처짐과 진동', clamp(0.1 + 0.02 * Math.max(d.sp.max - sys.ecoHi, f.cant - sys.cantOk), 0.1, 0.35), [0.3, 2], [0.5, 2], '최대 스팬 ' + r1(d.sp.max) + ' m' + (f.cant > 0.6 ? ', 캔틸레버 ' + r1(f.cant) + ' m' : ''), '솟음(캠버)과 진동 검토를 설계에 넣고, 양생 기간을 지킵니다.');
+    if (f.transfers > 0) add('transfer', '품질', '전이층 시공 복잡(촘촘한 배근·두꺼운 콘크리트)', clamp(0.15 + 0.3 * f.transferRatio, 0.15, 0.35), [0.2, 1], [0.3, 1.5], '받침 없는 기둥 ' + f.transfers + '개', '전이보 배근 상세를 3D로 검토하고 수화열 관리 계획을 세웁니다.');
+    if (rcLike && wOn && !wStop) add('frost', '품질', '겨울 콘크리트의 초기 동해', 0.2, [0.2, 1], [0.2, 1], '기초·골조 콘크리트를 치는 기간 중 ' + coldOut + '개월이 추운 달에 걸리고 보양하며 타설합니다', '타설 뒤 온도 기록을 남기고, 강도를 확인한 뒤 거푸집을 뗍니다.');
+    if (pick('fin') === 'wet') add('wetfin', '품질', '습식 마감의 균열·들뜸', 0.2, [0.2, 1], [0.2, 1], '미장·모르타르·타일 붙임이 많아 건조 수축과 들뜸이 생기기 쉽습니다. 공동주택 하자 판정에서 들뜸·탈락과 균열이 ' + r1(RR.defects.types[1][1] + RR.defects.types[2][1]) + '%입니다', '바탕 건조 기간을 지키고 신축 줄눈을 계획합니다. 건식 마감으로 바꾸면 이 항목이 없어집니다.');
+    if (f.irr > 0.15) add('irr', '품질', '비정형 부위 재시공', clamp(0.2 + 0.5 * f.irr, 0.2, 0.6), [0.5, 3], [0.5, 2], '비정형 부재 ' + Math.round(f.irr * 100) + '%', '실물 모형을 만들고 3D 모델로 제작도를 검토합니다.');
+    if (clash) add('clash', '품질', '층고 여유 부족으로 구조·설비 간섭', d.clearMargin < 0 ? 0.5 : d.clearMargin < 0.1 ? 0.3 : 0.22, [0.5, 2.5], [0.5, 2], '천장 속 여유 ' + Math.round(d.clearMargin * 1000) + ' mm', '설비 주 경로와 보 관통 위치를 설계 단계에서 확정합니다.');
     if (sys.mat === 'timber' || env.id === 'sandwich' || use.id === 'logistics') add('fire', '안전', '공사 중 화재(용접 불티·가연 단열재)', sys.mat === 'timber' ? 0.1 : 0.07, [1, 6], [1, 6], sys.mat === 'timber' ? '목구조' : '가연성 단열재가 든 패널', '화기 작업 허가제와 임시 소화 설비를 운영합니다.');
     if (['fab', 'datacenter', 'hospital', 'lab', 'hall'].indexOf(use.id) >= 0) add('comm', '공기', '특수 설비 시운전·인증 지연', 0.3, [0.3, 1.5], [1, 3], use.name + '의 특수 설비', '시운전 기간을 공정표에 따로 잡고 장비 반입구를 미리 계획합니다.');
 
-    for (const r of R) {
+    const G = R.filter((r) => r.kind === 'grade');
+    for (const r of G) {
       r.pl = r.p < 0.1 ? 1 : r.p < 0.2 ? 2 : r.p < 0.35 ? 3 : r.p < 0.5 ? 4 : 5;
       const imp = (r.c[0] + r.c[1]) / 2 + 0.5 * (r.dl[0] + r.dl[1]) / 2;
       r.il = imp < 0.6 ? 1 : imp < 1.2 ? 2 : imp < 2 ? 3 : imp < 3 ? 4 : 5;
       r.score = r.pl * r.il;
       r.level = r.score >= 15 ? 'bad' : r.score >= 8 ? 'warn' : 'ok';
-      r.expCost = r.p * (r.c[0] + r.c[1]) / 2 / 100 * ev.co.direct;
     }
-    R.sort((a, b) => b.score - a.score || b.p - a.p);
-    // 몬테카를로
-    const N = 4000, rand = rng(20261219);
-    const over = new Float64Array(N), delay = new Float64Array(N);
-    for (let i = 0; i < N; i++) {
-      let c = 0, dl = 0;
-      for (const r of R) if (rand() < r.p) { c += r.c[0] + (r.c[1] - r.c[0]) * rand(); dl += (r.dl[0] + (r.dl[1] - r.dl[0]) * rand()) * 0.6; }
-      const g = Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(2 * Math.PI * rand());
-      const dirOver = c / 100 * ev.co.direct;
-      const timeOver = dl * ev.co.direct * (s.rMon / 100);
-      over[i] = (dirOver + timeOver) / ev.co.build * 100 + g * 4;
-      delay[i] = dl;
-    }
-    const so = Array.from(over).sort((a, b) => a - b), sd = Array.from(delay).sort((a, b) => a - b);
-    const q = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(arr.length * p))];
-    const lo = -10, hi = 30, nb = 20, bins = new Array(nb).fill(0);
-    for (const v of over) bins[clamp(Math.floor((v - lo) / (hi - lo) * nb), 0, nb - 1)]++;
-    const contPct = ev.co.cont / ev.co.build * 100;
+    G.sort((a, b) => b.score - a.score || b.p - a.p);
+    const list = R.filter((r) => r.kind === 'data').concat(G);
     return {
-      list: R, high: R.filter((r) => r.level === 'bad').length, mid: R.filter((r) => r.level === 'warn').length,
-      p50: q(so, 0.5), p80: q(so, 0.8), p90: q(so, 0.9), d50: q(sd, 0.5), d80: q(sd, 0.8),
-      hist: { lo, hi, bins, n: N }, contPct, expected: R.reduce((a, r) => a + r.expCost, 0)
+      list, high: list.filter((r) => r.level === 'bad').length, mid: list.filter((r) => r.level === 'warn').length,
+      p10, p50, p80, p90, d50: q(sd, 0.5), d80: q(sd, 0.8), d90: q(sd, 0.9), dMean: avg(delay),
+      hist: { lo, hi, bins, n: N }, contPct, cover: cov / N, sigma, mC, lamC, Tc, factors,
+      amt: { now: co.total, base: B0 * scale, p10: at(p10), p50: at(p50), p80: at(p80), p90: at(p90) },
+      delays: evSorted, links,
+      safety: { manYears, injuries, pFatal, big: { injuries: manYears * SF.bigInjury / 100, pFatal: 1 - Math.exp(-manYears * SF.bigFatal / 10000) } },
+      expected: avg(over) / 100 * B0 * scale
     };
   }
 
@@ -1009,13 +1114,13 @@
       structure: { level: stW, label: lab[stW], sub: cnt(ev.st, 'bad') ? '재검토 ' + cnt(ev.st, 'bad') + '건 · 보완 ' + cnt(ev.st, 'warn') + '건' : cnt(ev.st, 'warn') ? '보완 ' + cnt(ev.st, 'warn') + '건' : '걸리는 항목 없음' },
       build: { level: bdW, label: lab[bdW], sub: cnt(ev.bd, 'bad') ? '재검토 ' + cnt(ev.bd, 'bad') + '건 · 보완 ' + cnt(ev.bd, 'warn') + '건' : cnt(ev.bd, 'warn') ? '보완 ' + cnt(ev.bd, 'warn') + '건' : '걸리는 항목 없음' },
       cost: { level: costLevel, label: costLevel === 'warn' ? '통상보다 높음' : costLevel === 'info' ? '통상보다 낮음' : '통상 범위' },
-      risk: { level: rk.high ? 'bad' : rk.mid ? 'warn' : 'ok', label: rk.high ? '높은 위험 ' + rk.high + '건' : rk.mid ? '중간 위험 ' + rk.mid + '건' : '낮음' }
+      risk: { level: rk.high ? 'bad' : rk.mid ? 'warn' : 'ok', label: rk.high ? '평균보다 큰 위험 ' + rk.high + '건' : rk.mid ? '눈여겨볼 위험 ' + rk.mid + '건' : '평균 수준' }
     };
     verdict.law = law.verdict; verdict.site = site.verdict;
     return Object.assign(ev, { sv, rk, law, site, verdict, groups: GROUPS, fx: methodEffects(f, s, ev) });
   }
 
-  const api = { DEFAULTS, analyze, evaluate, derive, schedule, cost, GROUPS, parseYM, monthOf, DAY, CYC, wxOf, benchDays, methodEffects, regionOf };
+  const api = { DEFAULTS, analyze, evaluate, derive, schedule, cost, GROUPS, parseYM, monthOf, DAY, CYC, wxOf, benchDays, methodEffects, regionOf, risks };
   if (node) module.exports = api;
   else root.BimAnalysis = api;
 })(typeof self !== 'undefined' ? self : this);
