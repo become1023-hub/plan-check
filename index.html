@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko" data-build="1937dd17ad">
+<html lang="ko" data-build="aad912c75e">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,8 +30,8 @@ html,body{height:100%;margin:0}
 body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-webkit-font-smoothing:antialiased}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
-<link rel="stylesheet" href="css/app.css?v=1937dd17ad">
-<link rel="stylesheet" href="css/mono.css?v=1937dd17ad">
+<link rel="stylesheet" href="css/app.css?v=aad912c75e">
+<link rel="stylesheet" href="css/mono.css?v=aad912c75e">
 </head>
 <body>
 <section class="gate" id="gate" aria-label="시작" data-pg="intro">
@@ -249,7 +249,8 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
             <svg id="mapOver" viewBox="0 0 640 460" role="img" aria-label="지도 위에 겹친 대지 경계와 건물 윤곽"></svg>
           </div>
           <div class="map-leaf" id="mapLeaf" hidden></div>
-          <div class="map-pick" id="mapPick" hidden><p id="mapPickTxt"></p><span><button type="button" class="btn btn-primary" id="mapPickOk">이 필지를 대지로</button><button type="button" class="btn" id="mapPickNo">취소</button></span></div>
+          <div class="map-pick" id="mapPick" hidden><p id="mapPickTxt"></p><span><button type="button" class="btn btn-primary" id="mapPickOk">이 필지를 대지로</button></span></div>
+          <div class="map-auto" id="mapAuto" hidden></div>
           <div class="map-layers checks-inline" id="mapLayers" hidden></div>
           <div class="map-tools" id="mapTools" hidden>
             <span class="grp"><button type="button" data-map="zout" aria-label="축소">−</button><b id="mapZoom"></b><button type="button" data-map="zin" aria-label="확대">+</button></span>
@@ -354,29 +355,29 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
-<script src="js/config.js?v=1937dd17ad"></script>
-<script src="js/data.js?v=1937dd17ad"></script>
-<script src="js/lawdata.js?v=1937dd17ad"></script>
-<script src="js/orddata.js?v=1937dd17ad"></script>
-<script src="js/wxdata.js?v=1937dd17ad"></script>
-<script src="js/methods.js?v=1937dd17ad"></script>
-<script src="js/lawx.js?v=1937dd17ad"></script>
-<script src="js/law.js?v=1937dd17ad"></script>
-<script src="js/site.js?v=1937dd17ad"></script>
-<script src="js/model.js?v=1937dd17ad"></script>
-<script src="js/mech.js?v=1937dd17ad"></script>
-<script src="js/analysis.js?v=1937dd17ad"></script>
-<script src="js/ifc.js?v=1937dd17ad"></script>
-<script src="js/dwg.js?v=1937dd17ad"></script>
-<script src="js/loaders.js?v=1937dd17ad"></script>
-<script src="js/sim.js?v=1937dd17ad"></script>
-<script src="js/viewer.js?v=1937dd17ad"></script>
-<script src="js/charts.js?v=1937dd17ad"></script>
-<script src="js/sitemap.js?v=1937dd17ad"></script>
-<script src="js/pdfplan.js?v=1937dd17ad"></script>
-<script src="js/dwgplan.js?v=1937dd17ad"></script>
-<script src="js/cadcur.js?v=1937dd17ad"></script>
-<script src="js/ui.js?v=1937dd17ad"></script>
+<script src="js/config.js?v=aad912c75e"></script>
+<script src="js/data.js?v=aad912c75e"></script>
+<script src="js/lawdata.js?v=aad912c75e"></script>
+<script src="js/orddata.js?v=aad912c75e"></script>
+<script src="js/wxdata.js?v=aad912c75e"></script>
+<script src="js/methods.js?v=aad912c75e"></script>
+<script src="js/lawx.js?v=aad912c75e"></script>
+<script src="js/law.js?v=aad912c75e"></script>
+<script src="js/site.js?v=aad912c75e"></script>
+<script src="js/model.js?v=aad912c75e"></script>
+<script src="js/mech.js?v=aad912c75e"></script>
+<script src="js/analysis.js?v=aad912c75e"></script>
+<script src="js/ifc.js?v=aad912c75e"></script>
+<script src="js/dwg.js?v=aad912c75e"></script>
+<script src="js/loaders.js?v=aad912c75e"></script>
+<script src="js/sim.js?v=aad912c75e"></script>
+<script src="js/viewer.js?v=aad912c75e"></script>
+<script src="js/charts.js?v=aad912c75e"></script>
+<script src="js/sitemap.js?v=aad912c75e"></script>
+<script src="js/pdfplan.js?v=aad912c75e"></script>
+<script src="js/dwgplan.js?v=aad912c75e"></script>
+<script src="js/cadcur.js?v=aad912c75e"></script>
+<script src="js/ui.js?v=aad912c75e"></script>
 <div id="report" aria-label="검토 보고서"></div>
 <div class="curtain" id="curtain" aria-hidden="true"><b id="curNo"></b><span id="curName"></span></div>
 <dialog id="dwgView" class="dwg-view" aria-label="도면 크게 보기"><form method="dialog"><button class="btn btn-ghost dwg-close" aria-label="닫기">닫기</button></form><p id="dwgViewCap"></p><img id="dwgViewImg" alt=""></dialog>

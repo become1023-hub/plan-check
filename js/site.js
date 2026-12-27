@@ -341,10 +341,43 @@
     return { road: 0, lot: 0.5, firm: false, t: '그 밖의 건축물은 조례가 대상으로 정하면 건축선에서 1 m 이상 6 m 이하, 인접 대지경계선에서 0.5 m 이상 6 m 이하' };
   }
 
+  // 다각형의 무게중심
+  function centroidOf(P) {
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0, n = P.length; i < n; i++) { const p = P[i], q = P[(i + 1) % n], w = p[0] * q[1] - q[0] * p[1]; a += w; cx += (p[0] + q[0]) * w; cy += (p[1] + q[1]) * w; }
+    if (Math.abs(a) < 1e-9) { let sx = 0, sy = 0; for (const p of P) { sx += p[0]; sy += p[1]; } return [sx / P.length, sy / P.length]; }
+    return [cx / (3 * a), cy / (3 * a)];
+  }
+  // 건물 윤곽을 필지에 맞춰 돌릴 각도(도, 반시계). 둘의 주된 변 방향을 나란히 하고, 90°씩 돌린 네 가지 가운데 필지 안에 가장 여유 있게 드는 것을 고른다
+  function fitTheta(hull, ring) {
+    const mainDir = (P) => {
+      const bins = new Float64Array(90), segs = [];
+      for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-6) continue; const ang = (((Math.atan2(dy, dx) * 180 / Math.PI) % 90) + 90) % 90, k = Math.round(ang) % 90; bins[k] += l; bins[(k + 1) % 90] += l * 0.5; bins[(k + 89) % 90] += l * 0.5; segs.push([ang, l]); }
+      let bk = 0; for (let k = 1; k < 90; k++) if (bins[k] > bins[bk]) bk = k;
+      let sx = 0, sw = 0; for (const q of segs) { const d = (((q[0] - bk + 45) % 90) + 90) % 90 - 45; if (Math.abs(d) <= 2.5) { sx += d * q[1]; sw += q[1]; } }
+      return bk + (sw ? sx / sw : 0);
+    };
+    const base = (((mainDir(ring) - mainDir(hull) + 45) % 90) + 90) % 90 - 45, C = centroidOf(ring);
+    const score = (deg) => {
+      const t = deg * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t), R = hull.map((p) => [p[0] * c - p[1] * sn, p[0] * sn + p[1] * c]);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const p of R) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+      let m = Infinity;
+      for (const p of R) { const q = [p[0] - (x0 + x1) / 2 + C[0], p[1] - (y0 + y1) / 2 + C[1]]; let d = Infinity; for (let i = 0; i < ring.length; i++) d = Math.min(d, segDist(q, ring[i], ring[(i + 1) % ring.length])); const sd = inside(q, ring) ? d : -d; if (sd < m) m = sd; }
+      return m;
+    };
+    let best = base, bs = -Infinity;
+    for (const k of [0, 1, -1, 2]) { const deg = base + 90 * k, sc = score(deg); if (sc > bs + 0.25) { bs = sc; best = deg; } }
+    return Math.round(best * 10) / 10;
+  }
+
   function geometry(f, L, U, Z, tot) {
     const plan = f.plan;
     if (!plan || !plan.all || plan.all.length < 3) return { ok: false, why: 'noplan' };
-    const th = (L.north !== '' && L.north != null && isFinite(parseFloat(L.north)) ? parseFloat(L.north) : (f.northModel || 0)) * Math.PI / 180;
+    const pc = L.siteMode === 'map' && L.map && L.map.parcel && L.map.parcel.ring && L.map.parcel.ring.length >= 3 ? L.map.parcel : null;
+    const northSet = L.north !== '' && L.north != null && isFinite(parseFloat(L.north));
+    // 지도에서 고른 필지는 정북이 위다. 정북 방향을 넣지 않았고 파일에도 없으면 건물을 필지의 방향에 맞춰 놓는다(넣으면 그 값이 먼저)
+    const thAuto = pc && !northSet && !f.northModel ? fitTheta(plan.all, pc.ring) : null;
+    const th = (northSet ? parseFloat(L.north) : thAuto != null ? thAuto : (f.northModel || 0)) * Math.PI / 180;
     const ct = Math.cos(th), st = Math.sin(th);
     const T = (p) => [p[0] * ct - p[1] * st, p[0] * st + p[1] * ct];
     const inv = (p) => { const e = p[0] * ct + p[1] * st, n = -p[0] * st + p[1] * ct; return [e, -n]; }; // → 모델 (x, z)
@@ -358,12 +391,11 @@
     // 대지 다각형
     let poly = null, src = '';
     const raw = f.siteRaw;
-    const pc = L.map && L.map.parcel && L.map.parcel.ring && L.map.parcel.ring.length >= 3 ? L.map.parcel : null;
-    if (L.siteMode === 'map' && pc) {
-      // 지도에서 고른 필지: 필지 좌표는 정북이 위인 실제 치수(m). 건물 외곽 상자의 가운데를 필지 기준점에 놓고, 지도에서 건물을 옮긴 만큼(bx, by) 어긋나게 둔다
+    if (pc) {
+      // 지도에서 고른 필지: 필지 좌표는 정북이 위인 실제 치수(m). 건물 외곽 상자의 가운데를 필지의 무게중심에 놓고, 지도에서 건물을 옮긴 만큼(bx, by) 어긋나게 둔다
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
       for (const p of bld) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-      const cx = (x0 + x1) / 2 - (num(L.map.bx) || 0), cy = (y0 + y1) / 2 - (num(L.map.by) || 0);
+      const C = centroidOf(pc.ring), cx = (x0 + x1) / 2 - C[0] - (num(L.map.bx) || 0), cy = (y0 + y1) / 2 - C[1] - (num(L.map.by) || 0);
       poly = pc.ring.map((p) => [cx + (+p[0] || 0), cy + (+p[1] || 0)]); src = 'map';
     } else if (L.siteMode !== 'rect' && raw && raw.poly && raw.poly.length >= 3) { poly = raw.poly.map(T); src = raw.src; }
     else if (num(L.rectW) && num(L.rectD)) {
@@ -384,12 +416,13 @@
     const n = poly.length;
     // 변: 바깥 법선의 방위, 번호는 북쪽 변부터 시계 방향
     const sig = n + '|' + Math.round(Math.abs(area2(poly))) + '|' + src;
-    const saved = L.edges && L.edges.sig === sig ? L.edges.list || {} : {};
+    const sameSig = (a, b) => { if (a === b) return true; const x = String(a || '').split('|'), y = String(b || '').split('|'); return x.length === 3 && y.length === 3 && x[0] === y[0] && x[2] === y[2] && Math.abs(x[1] - y[1]) <= 1; };
+    const saved = L.edges && sameSig(L.edges.sig, sig) ? L.edges.list || {} : {};
     let E = [];
     for (let i = 0; i < n; i++) {
       const a = poly[i], b = poly[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1e-6;
       const ox = -dy / len, oy = dx / len, dir = dirOf(ox, oy);
-      const sv = saved[i] || (L.edgeDir && L.edgeDir[dir]) || {};
+      const sv = saved[i] || (src !== 'map' && L.edgeDir && L.edgeDir[dir]) || {}; // 지도에서 고른 필지에는 모델의 방위별 기본값을 쓰지 않는다(둘레를 읽어 채운다)
       E.push({ j: i, a, b, len, ox, oy, dir, bearing: (Math.atan2(ox, oy) * 180 / Math.PI + 360) % 360, t: EDGE_T[sv.t] ? sv.t : 'lot', w: num(sv.w) });
     }
     // 치수 입력: 넣은 거리만큼 대지를 옮겨 건물 위치를 맞춘다
@@ -490,7 +523,7 @@
       cells++;
     }
     const lineP = offsetPoly(poly, E.map((e) => e.widen)), buildP = offsetPoly(poly, E.map((e) => e.req));
-    return { ok: true, src, th, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, so, sbRoad, sbLot,
+    return { ok: true, src, th, thAuto, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, so, sbRoad, sbLot,
       grid: { x0, y0, cs, nx, ny, h: gh }, buildArea: cells * cs * cs, lineP, buildP, inv, raw: raw || null, sunReq };
   }
 

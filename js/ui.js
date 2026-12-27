@@ -427,6 +427,31 @@
     return h;
   }
   let edgeKey = '';
+  // 지도에서 고른 필지로 읽은 대지 분석 요약: 필지를 고르면 여기까지 저절로 채워진다
+  let aroundBusy = false, aroundNote = null;
+  function renderMapAuto() {
+    const box = $('mapAuto'); if (!box) return;
+    const st = res && res.site, g = st && st.geo, m = S.law && S.law.map, pc = m && m.parcel;
+    if (!g || !g.ok || g.src !== 'map' || !pc) { box.hidden = true; box.innerHTML = ''; return; }
+    if (!aroundNote && !aroundBusy && m.around) aroundNote = m.around;
+    const Z = st.zone, lim = st.lim, c = st.cap, E = g.E, roads = {};
+    for (const e of E) if (e.t === 'road') { const r = roads[e.dir] || (roads[e.dir] = { len: 0, w: 0 }); r.len += e.len; r.w = Math.max(r.w, e.w || 0); }
+    const rk = Object.keys(roads), open = E.filter((e) => e.t === 'open').length, dmin = Math.min.apply(null, E.map((e) => e.dmin));
+    const roadTxt = aroundBusy ? '필지 둘레를 읽는 중입니다…' : aroundNote && aroundNote.failed ? '필지 둘레를 읽지 못했습니다. 아래 대지 조건의 변 표에서 골라 주세요.' : rk.length ? rk.map((d) => esc(d) + '쪽 ' + (roads[d].w ? f1(roads[d].w) + ' m 도로' : '도로(너비 확인)') + '에 ' + f1(roads[d].len) + ' m').join(' · ') + (open ? ' · 공원·하천 등 공지에 접한 변 ' + open + '개' : '') : '접한 도로를 찾지 못했습니다. 아래 대지 조건의 변 표에서 골라 주세요.';
+    const rows = [
+      ['대지', esc(pc.addr || '') + (pc.jimok ? ' · 지목 ' + esc(pc.jimok) : '') + ' · ' + int(g.areaEff) + '㎡' + (g.excl > 0.05 ? ' (건축선 후퇴 ' + f1(g.excl) + '㎡ 제외)' : '')],
+      ['용도지역', Z ? esc(Z.name || '') + (lim ? ' · 건폐율 ' + esc(String(lim.bcr)) + '% · 용적률 ' + esc(String(lim.far)) + '%' : '') : '읽는 중이거나 읽지 못했습니다. 아래 대지 조건에서 골라 주세요.'],
+      ['접한 도로', roadTxt],
+      ['건물 놓기', '필지 가운데' + (g.thAuto != null ? (Math.abs(g.thAuto) >= 0.05 ? ' · 필지 방향에 맞춰 ' + (g.thAuto > 0 ? '반시계' : '시계') + ' 방향으로 ' + f1(Math.abs(g.thAuto)) + '° 돌려 놓음' : ' · 방향은 모델 그대로(필지와 나란함)') : '') + ' · 경계까지 가장 가까운 곳 ' + f1(Math.max(0, dmin)) + ' m' + (g.outPts ? ' · <b>대지 밖으로 나간 부분이 있습니다</b>' : '')],
+      c ? ['규모', '건축면적 ' + int(facts.fpA) + ' / ' + int(c.fp) + '㎡ · 지상 연면적 ' + int(facts.gfaA) + ' / ' + int(c.gfa) + '㎡' + (c.use && c.use.h != null ? ' · 높이 ' + f1(facts.H) + ' / ' + f1(c.Hcap) + ' m' : '')] : null
+    ].filter(Boolean);
+    const its = st.items.filter((x) => x.status === 'bad' || x.status === 'warn' || x.status === 'ok');
+    const lab = { bad: '맞지 않음', warn: '확인', ok: '적합' };
+    box.innerHTML = '<h4>이 필지로 읽은 대지 분석</h4><dl>' + rows.map((r) => '<div><dt>' + r[0] + '</dt><dd>' + r[1] + '</dd></div>').join('') + '</dl>' +
+      (its.length ? '<ul>' + its.map((x) => '<li class="is-' + x.status + '"><i>' + lab[x.status] + '</i><b>' + esc(x.title) + '</b><span>' + esc(x.value || '') + '</span></li>').join('') + '</ul>' : '') +
+      '<p class="cap">필지 경계·면적·지목은 연속지적도, 용도지역·지구는 브이월드 자료에서 읽었습니다. ' + (aroundNote && aroundNote.roads ? '도로는 지목이 도로인 필지로 가렸고, 너비는 그 필지의 폭으로 어림했습니다(건축법의 도로인지, 실제 너비는 확인 필요). ' : '') + (aroundNote && aroundNote.open ? '공지로 본 변은 이웃 필지의 지목(' + esc(aroundNote.jimok || '') + ')만 보고 정했습니다. ' : '') + (aroundNote && aroundNote.unsure ? '둘레에서 읽지 못했거나 너비를 못 잰 변이 ' + (+aroundNote.unsure || 0) + '곳 있습니다. ' : '') + '지구단위계획 지침의 건폐율·용적률·높이와 가로구역별 최고높이는 이 자료에 없어 직접 확인해야 합니다. 값은 아래 쪽들에서 고칠 수 있습니다.</p>';
+    box.hidden = false;
+  }
   function renderEdges(g) {
     const box = $('siteEdges');
     if (!g.ok) { box.innerHTML = ''; edgeKey = ''; return; }
@@ -462,6 +487,7 @@
     $('sitePlan').innerHTML = g.ok ? '<div class="card"><div class="scrollx">' + C.sitePlan(g) + '</div><p class="cap legend-line"><span><i class="lg lg-site"></i>대지 경계</span><span><i class="lg lg-build"></i>건축 가능 영역</span><span><i class="lg lg-f1"></i>1층</span><span><i class="lg lg-up"></i>위층 돌출 포함</span><span><i class="lg lg-road"></i>도로</span></p></div>' : '';
     renderEdges(g);
     SM.update(g);
+    renderMapAuto();
     $('l-north').placeholder = facts && facts.northModel ? f1(facts.northModel) + ' (파일의 정북)' : '0';
     let h = '<h3 class="sec">지을 수 있는 최대 규모</h3>' + capCard(st);
     if (g.ok && g.sunOn && g.sun) h += '<h3 class="sec">정북 방향 단면</h3><div class="card"><div class="scrollx">' + C.sunSection(g) + '</div><p class="cap">파란 선 왼쪽 위로는 지을 수 없습니다. 층마다 정북 방향으로 가장 가까운 지점을 기준으로 그렸습니다.</p></div>';
@@ -1661,7 +1687,20 @@
     if (window.BIM_CONFIG && window.BIM_CONFIG.map === 'vworld' && window.BIM_CONFIG.vworldKey) { $('zoneReadBox').hidden = false; $('zoneReadBtn').addEventListener('click', zoneRead); }
     SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); }, picked: zoneRead,
       // 지도에서 필지를 고르면 그 경계와 면적을 대지로 쓴다(풀면 모델에서 읽기로 돌아간다)
-      parcel: (p) => { S.law.siteMode = p ? 'map' : 'auto'; if (p) S.law.siteArea = String(Math.round(p.area)); S.law.demo = false; S.law.edges = null; syncForms(); syncLaw(); save(); recompute('none'); },
+      parcel: (p) => { aroundBusy = !!p; aroundNote = null; if (S.law.map) delete S.law.map.around; S.law.siteMode = p ? 'map' : 'auto'; if (p) S.law.siteArea = String(Math.round(p.area)); S.law.demo = false; S.law.edges = null; syncForms(); syncLaw(); save(); recompute('none'); },
+      // 필지 둘레에서 읽은 도로·인접 대지·공지를 변마다 적어 넣는다(변 번호는 필지 꼭짓점 순서 그대로)
+      around: (p, list) => {
+        aroundBusy = false;
+        const pc = S.law.map && S.law.map.parcel, ring = pc && pc.ring; if (!ring || pc.pnu !== p.pnu) return;
+        if (!list) { aroundNote = { failed: true }; renderMapAuto(); return; }
+        let a2 = 0; for (let i = 0; i < ring.length; i++) { const u = ring[i], v = ring[(i + 1) % ring.length]; a2 += u[0] * v[1] - v[0] * u[1]; }
+        const out = {}; let unsure = 0, roads = 0, open = 0; const jm = {};
+        Object.keys(list).forEach((k) => { const q = list[k]; out[k] = { t: q.t, w: q.w || '' }; if (q.unsure) unsure++; if (q.t === 'road') roads++; if (q.t === 'open') { open++; if (q.jimok) jm[q.jimok] = 1; } });
+        S.law.edges = { sig: ring.length + '|' + Math.round(Math.abs(a2) / 2) + '|map', list: out };
+        aroundNote = { unsure, roads, open, jimok: Object.keys(jm).join('·').slice(0, 20) };
+        S.law.map.around = aroundNote; // 다시 열어도 무엇을 읽어 채웠는지 알 수 있게
+        save(); recompute('none');
+      },
       moved: () => { save(); recompute('none'); } });
     for (const id of ['lawForm', 'siteForm']) {
       $(id).addEventListener('input', onLaw);

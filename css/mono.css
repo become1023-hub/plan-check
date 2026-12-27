@@ -294,9 +294,25 @@ a{color:inherit;text-underline-offset:3px;text-decoration-thickness:1px}
 .map-results button{background:none;padding:9px 0;font-size:13px}
 .map-results button:hover,.map-results button:focus-visible{background:var(--sunk)}
 .map-view,.map-leaf{border:1px solid var(--line);border-radius:0}
-.map-leaf{filter:grayscale(1) contrast(1.05)}
-.map-leaf.is-pick,.map-leaf.is-pick .leaflet-grab{cursor:crosshair}
-.map-leaf.is-pick .leaflet-dragging .leaflet-grab{cursor:grabbing}
+.map-leaf .leaflet-tile-pane{filter:grayscale(1) contrast(1.05)}
+.map-aim{position:absolute;left:50%;top:50%;width:27px;height:27px;margin:-13.5px 0 0 -13.5px;border:1.5px solid #111;box-shadow:0 0 0 1.5px rgba(255,255,255,.85),inset 0 0 0 1.5px rgba(255,255,255,.85);z-index:650;pointer-events:none;display:none}
+.map-aim::before{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:#c8402a;box-shadow:0 0 0 2px #fff}
+.map-leaf.is-pick .map-aim{display:block}
+.map-auto{margin-top:12px;padding:14px 16px 12px;border:1px solid var(--ink)}
+.map-auto[hidden]{display:none}
+.map-auto h4{margin:0 0 10px;font-size:13px;font-weight:600}
+.map-auto dl{margin:0;display:grid;gap:6px}
+.map-auto dl div{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:10px;font-size:13px;line-height:1.5}
+.map-auto dt{color:var(--ink-2)}
+.map-auto dd{margin:0}
+.map-auto ul{list-style:none;margin:12px 0 0;padding:10px 0 0;border-top:1px solid var(--line);display:grid;gap:5px}
+.map-auto li{display:grid;grid-template-columns:4.6em minmax(0,auto) minmax(0,1fr);gap:10px;align-items:baseline;font-size:12.5px;line-height:1.45}
+.map-auto li i{font-style:normal;font-size:11px;color:var(--ink-2)}
+.map-auto li.is-bad i{color:var(--red);font-weight:600}
+.map-auto li.is-bad b{color:var(--red)}
+.map-auto li b{font-weight:500}
+.map-auto li span{color:var(--ink-2);overflow-wrap:anywhere}
+.map-auto .cap{margin:10px 0 0}
 .map-pick{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-top:10px;padding:12px 14px;border:1px solid var(--ink)}
 .map-pick[hidden]{display:none}
 .map-pick p{margin:0;font-size:13px;line-height:1.5}

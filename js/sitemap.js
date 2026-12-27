@@ -201,7 +201,7 @@
   async function readZones() {
     const s = st();
     if (!WEB || !CFG.vworldKey || !s || !isFinite(s.lat)) return null;
-    const lat = s.lat + (+s.oy || 0) / 111320, lng = s.lng + (+s.ox || 0) / (111320 * Math.cos(s.lat * Math.PI / 180));
+    const inP = s.parcel && s.pt && isFinite(s.pt.lat), lat = inP ? s.pt.lat : s.lat + (+s.oy || 0) / 111320, lng = inP ? s.pt.lng : s.lng + (+s.ox || 0) / (111320 * Math.cos(s.lat * Math.PI / 180));
     const base = VW + 'data?service=data&request=GetFeature&version=2.0&format=json&errorformat=json&geometry=false&size=10&crs=EPSG:4326&key=' + encodeURIComponent(CFG.vworldKey) +
       '&domain=' + encodeURIComponent(location.hostname) + '&geomFilter=' + encodeURIComponent('POINT(' + lng.toFixed(7) + ' ' + lat.toFixed(7) + ')') + '&data=';
     const runs = await Promise.all(ZL.map((x) => jsonp(base + x[0]).catch(() => null)));
@@ -242,40 +242,52 @@
     const s = st(), c = center(), e = p[0] - c[0] + (+s.ox || 0), n = p[1] - c[1] + (+s.oy || 0);
     return [s.lat + n / 111320, s.lng + e / (111320 * Math.cos(s.lat * Math.PI / 180))];
   }
+  // 지도의 상태: pick = 가운데 점으로 필지를 고르는 중, parcel = 고른 필지가 대지, model = 모델에 그려 온 대지를 지도에 놓음
+  function modeOf() {
+    const s = st();
+    if (s && s.parcel && geo && geo.ok && geo.src === 'map') return 'parcel';
+    if (s && s.placed && isFinite(s.lat) && geo && geo.ok && geo.src !== 'map') return 'model';
+    return 'pick';
+  }
   function webDraw() {
     if (!map) return;
     if (shapes) { shapes.remove(); shapes = null; }
-    const s = st();
-    if (!s || !isFinite(s.lat) || !geo || !geo.ok) { webTools(); return; }
+    const mode = modeOf();
+    $('mapLeaf').classList.toggle('is-pick', mode === 'pick');
+    if (mode === 'pick') { webTools(); aimSoon(); return; } // 고르는 동안에는 지도를 가리는 그림을 올리지 않는다
+    pickClear();
+    const byMap = mode === 'parcel';
     shapes = L.layerGroup();
+    // 지도가 가려지지 않게 면은 옅게, 테두리만 또렷하게
     L.polygon(geo.poly.map(toLL), { color: '#ffffff', weight: 6, opacity: 0.9, fill: false, interactive: false }).addTo(shapes);
-    const byMap = geo.src === 'map';
-    const site = L.polygon(geo.poly.map(toLL), { color: '#111111', weight: 2.5, fillColor: '#111111', fillOpacity: 0.06, className: byMap ? '' : 'map-site', interactive: !byMap }).addTo(shapes);
+    const site = L.polygon(geo.poly.map(toLL), { color: '#111111', weight: 2.5, fillColor: '#111111', fillOpacity: 0.03, className: byMap ? '' : 'map-site', interactive: !byMap }).addTo(shapes);
     const blds = [];
-    for (const P of (geo.bldPolys || [geo.bld])) blds.push(L.polygon(P.map(toLL), { color: '#111111', weight: 1.5, fillColor: '#111111', fillOpacity: 0.38, interactive: byMap, className: byMap ? 'map-site' : '' }).addTo(shapes));
-    // 지도에서 고른 필지가 대지일 때: 필지는 제자리에 두고 건물을 끌어 필지 안의 자리를 맞춘다
-    if (byMap) for (const bl of blds) bl.on('mousedown', (ev) => {
-      const s0 = st(), a = ev.latlng, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180), bx = +s0.bx || 0, by = +s0.by || 0, base = blds.map((q) => q.getLatLngs());
-      map.dragging.disable();
-      const shift = (dLat, dLng) => blds.forEach((q, i) => q.setLatLngs(base[i].map((ring) => ring.map((p) => [p.lat + dLat, p.lng + dLng]))));
-      let moved = false; const p0 = ev.containerPoint;
-      const move = (m) => { if (!moved && p0 && m.containerPoint && p0.distanceTo(m.containerPoint) < 4) return; moved = true; shift(m.latlng.lat - a.lat, m.latlng.lng - a.lng); };
-      const end = (m) => { map.off('mousemove', move); map.dragging.enable(); if (!moved) { pickAt(a); return; } s0.bx = bx + (m.latlng.lng - a.lng) * kc; s0.by = by + (m.latlng.lat - a.lat) * k; io.set(s0); if (io.moved) io.moved(); else webDraw(); };
-      map.on('mousemove', move); map.once('mouseup', end);
-      if (ev.originalEvent) { ev.originalEvent.preventDefault(); ev.originalEvent.stopPropagation(); }
-    });
-    for (const e of geo.E) if (e.t !== 'lot') L.polyline([toLL(e.a), toLL(e.b)], { color: e.t === 'road' ? '#c8402a' : '#111111', weight: e.t === 'road' ? 5 : 3, dashArray: e.t === 'road' ? null : '2 7', interactive: false }).addTo(shapes);
-    // 대지를 끌어서 옮기기
-    site.on('mousedown', (ev) => {
-      const s0 = st(), a = ev.latlng, ox = +s0.ox || 0, oy = +s0.oy || 0, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180);
-      map.dragging.disable();
-      let moved = false; const p0 = ev.containerPoint;
-      const move = (m) => { if (!moved && p0 && m.containerPoint && p0.distanceTo(m.containerPoint) < 4) return; moved = true; s0.ox = ox + (m.latlng.lng - a.lng) * kc; s0.oy = oy + (m.latlng.lat - a.lat) * k; site.setLatLngs(geo.poly.map(toLL)); };
-      // 끌지 않고 누르기만 했으면 그 자리의 필지를 고른다
-      const end = () => { map.off('mousemove', move); map.dragging.enable(); if (!moved) { pickAt(a); return; } io.set(s0); webDraw(); };
-      map.on('mousemove', move); map.once('mouseup', end);
-      if (ev.originalEvent) ev.originalEvent.preventDefault();
-    });
+    blds.push(L.polygon(geo.bld.map(toLL), { color: '#111111', weight: 1.5, fillColor: '#111111', fillOpacity: 0.13, interactive: byMap, className: byMap ? 'map-site' : '' }).addTo(shapes));
+    for (const P of (geo.bldPolys || [])) if (P !== geo.bld) blds.push(L.polygon(P.map(toLL), { color: '#111111', weight: 1, opacity: 0.55, fill: false, interactive: false }).addTo(shapes));
+    for (const e of geo.E) if (e.t !== 'lot') L.polyline([toLL(e.a), toLL(e.b)], { color: e.t === 'road' ? '#c8402a' : '#111111', weight: e.t === 'road' ? 4.5 : 3, dashArray: e.t === 'road' ? null : '2 7', interactive: false }).addTo(shapes);
+    if (byMap) {
+      // 필지는 제자리에 두고 건물을 끌어 필지 안의 자리를 맞춘다
+      for (const bl of blds) bl.on('mousedown', (ev) => {
+        const s0 = st(), a = ev.latlng, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180), bx = +s0.bx || 0, by = +s0.by || 0, base = blds.map((q) => q.getLatLngs());
+        map.dragging.disable();
+        let moved = false; const p0 = ev.containerPoint;
+        const shift = (dLat, dLng) => blds.forEach((q, i) => q.setLatLngs(base[i].map((ring) => ring.map((pt) => [pt.lat + dLat, pt.lng + dLng]))));
+        const move = (m) => { if (!moved && p0 && m.containerPoint && p0.distanceTo(m.containerPoint) < 4) return; moved = true; shift(m.latlng.lat - a.lat, m.latlng.lng - a.lng); };
+        const end = (m) => { map.off('mousemove', move); map.dragging.enable(); if (!moved) return; s0.bx = bx + (m.latlng.lng - a.lng) * kc; s0.by = by + (m.latlng.lat - a.lat) * k; io.set(s0); if (io.moved) io.moved(); else webDraw(); };
+        map.on('mousemove', move); map.once('mouseup', end);
+        if (ev.originalEvent) { ev.originalEvent.preventDefault(); ev.originalEvent.stopPropagation(); }
+      });
+    } else {
+      // 모델에 그려 온 대지: 대지와 건물을 함께 끌어 지적도의 필지에 맞춘다
+      site.on('mousedown', (ev) => {
+        const s0 = st(), a = ev.latlng, ox = +s0.ox || 0, oy = +s0.oy || 0, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180);
+        map.dragging.disable();
+        const move = (m) => { s0.ox = ox + (m.latlng.lng - a.lng) * kc; s0.oy = oy + (m.latlng.lat - a.lat) * k; site.setLatLngs(geo.poly.map(toLL)); };
+        const end = () => { map.off('mousemove', move); map.dragging.enable(); io.set(s0); webDraw(); };
+        map.on('mousemove', move); map.once('mouseup', end);
+        if (ev.originalEvent) ev.originalEvent.preventDefault();
+      });
+    }
     shapes.addTo(map);
     webTools();
   }
@@ -293,16 +305,17 @@
     ovL[o.id] = L.tileLayer.wms(VW + 'wms', { layers: o.layers, styles: o.styles || o.layers, format: 'image/png', transparent: true, version: '1.3.0', key: CFG.vworldKey, domain: CFG.vworldDomain || location.origin + location.pathname, opacity: o.op, minZoom: o.id === 'cad' ? 15 : 9, maxZoom: 21, tileSize: 512, zIndex: 5 }).addTo(map);
   }
   function webTools() {
-    const s = st(), has = !!(s && isFinite(s.lat));
+    const s = st(), mode = modeOf(), q = (sel) => document.querySelector('#mapTools ' + sel);
     $('mapStyleBtn').textContent = s && s.style === 'sat' ? '일반 지도' : '위성 사진';
-    const pk = !!(s && s.parcel), mv = document.querySelector('#mapTools .lab'), un = document.querySelector('#mapTools [data-map="unpick"]');
-    if (mv) mv.textContent = geo && geo.src === 'map' ? '건물 옮기기' : '대지 옮기기';
-    if (un) un.hidden = !pk;
-    document.querySelectorAll('#mapTools [data-need="site"]').forEach((b) => { b.disabled = !has || !geo || !geo.ok; });
-    $('mapCap').textContent = geo && geo.ok && geo.src === 'map' && has ? (s.name ? s.name + ' · ' : '') + '굵은 테두리가 지도에서 고른 필지, 진한 면이 건물입니다. 건물을 끌거나 화살표로 옮겨 필지 안의 자리를 맞추세요. 방향이 어긋나면 아래 대지 조건의 정북 방향 값을 고치세요. 다른 필지를 누르면 대지를 바꿉니다.'
-      : !geo || !geo.ok ? '지도를 확대해 필지를 누르면 그 필지를 대지로 고를 수 있습니다. 모델에 대지 경계가 있으면 그 경계를 지도 위에 겹쳐 그립니다.'
-      : has ? (s.name ? s.name + ' · ' : '') + '파란 면이 건물, 굵은 테두리가 대지 경계, 주황 선이 도로로 지정한 변입니다. 대지를 끌거나 화살표로 옮겨 지적도의 필지에 맞추고, 방향이 어긋나면 아래 대지 조건의 정북 방향 값을 고치세요. 지적도는 가까이 확대해야 나옵니다.'
-        : '주소를 찾거나, 지도를 움직인 뒤 "지도 가운데에 대지 놓기"를 누르면 대지 경계와 건물 윤곽을 지도에 겹쳐 그립니다.';
+    const here = q('[data-map="here"]'), un = q('[data-map="unpick"]'), mv = q('.grp-move'), lab = q('.lab');
+    if (here) here.hidden = !(geo && geo.ok && geo.src !== 'map') || mode === 'model';
+    if (un) un.hidden = mode !== 'parcel';
+    if (mv) mv.hidden = mode === 'pick';
+    if (lab) lab.textContent = mode === 'parcel' ? '건물 옮기기' : '대지 옮기기';
+    $('mapCap').textContent = mode === 'parcel' ? (s.name ? s.name + ' · ' : '') + '굵은 테두리가 고른 필지, 옅은 면이 건물, 붉은 선이 도로에 접한 변입니다. 건물을 끌거나 화살표로 옮겨 필지 안의 자리를 맞출 수 있습니다.'
+      : mode === 'model' ? (s.name ? s.name + ' · ' : '') + '굵은 테두리가 모델에 그려 온 대지 경계, 옅은 면이 건물입니다. 대지를 끌거나 화살표로 옮겨 지적도의 필지에 맞추세요.'
+        : map && map.getZoom() < 16 ? '주소로 찾아가거나 지도를 확대하세요. 가까이 가면 가운데 점 아래의 필지를 읽습니다.'
+          : '가운데 점 아래의 필지를 읽습니다. 지도를 끌거나 눌러 대지 위에 점을 맞춘 뒤 "이 필지를 대지로"를 누르면, 경계·면적·용도지역·접한 도로를 읽어 대지 분석까지 이어집니다.';
   }
   async function webStart() {
     if (map || !CFG.vworldKey) return;
@@ -313,9 +326,11 @@
     map = L.map(box, { center: s && isFinite(s.lat) ? [s.lat, s.lng] : [DEF.lat, DEF.lng], zoom: Math.round(s && isFinite(s.lat) ? s.zoom || 18 : 12), zoomSnap: 1, zoomDelta: 1, wheelPxPerZoomLevel: 90, scrollWheelZoom: true });
     // 칸의 크기가 바뀌면(쪽 넘김·창 크기) 지도를 다시 맞춘다
     if (root.ResizeObserver) { let rt = 0; new root.ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if (map && box.offsetWidth) map.invalidateSize(); }, 80); }).observe(box); }
-    map.on('click', (e) => { const t = e.originalEvent && e.originalEvent.target; if (t && t.closest && t.closest('.map-site')) return; pickAt(e.latlng); });
-    box.classList.add('is-pick');
-    $('mapPickOk').addEventListener('click', pickUse); $('mapPickNo').addEventListener('click', pickClear);
+    // 가운데 점: 지도를 움직여 대지 위에 이 점을 맞추면 그 아래의 필지를 읽는다. 지도를 누르면 그 자리가 가운데로 온다
+    const aim = document.createElement('i'); aim.className = 'map-aim'; aim.setAttribute('aria-hidden', 'true'); box.appendChild(aim);
+    map.on('click', (e) => { if (modeOf() === 'pick') map.panTo(e.latlng); });
+    map.on('moveend', aimSoon);
+    $('mapPickOk').addEventListener('click', pickUse);
     L.control.scale({ imperial: false }).addTo(map);
     setBase();
     const saved = (s && s.ov) || {};
@@ -328,9 +343,8 @@
       const cur = st() || { style: 'map' }; cur.ov = Object.assign({}, cur.ov, { [id]: e.target.checked }); io.set(cur);
     });
     map.on('zoomend', () => { const cur = st(); if (cur && isFinite(cur.lat)) { cur.zoom = map.getZoom(); io.set(cur); } });
-    $('mapTools').innerHTML = '<span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button></span>' +
-      '<span class="grp"><button type="button" data-map="here">지도 가운데에 대지 놓기</button><button type="button" data-map="unpick" hidden>필지 선택 풀기</button></span>' +
-      '<span class="grp"><span class="lab">대지 옮기기</span><button type="button" data-map="w" data-need="site" aria-label="서쪽으로">←</button><button type="button" data-map="n" data-need="site" aria-label="북쪽으로">↑</button><button type="button" data-map="s" data-need="site" aria-label="남쪽으로">↓</button><button type="button" data-map="e" data-need="site" aria-label="동쪽으로">→</button><button type="button" data-map="fit" data-need="site">대지로 이동</button></span>';
+    $('mapTools').innerHTML = '<span class="grp"><button type="button" data-map="style" id="mapStyleBtn">위성 사진</button><button type="button" data-map="unpick" hidden>필지 다시 고르기</button><button type="button" data-map="here" hidden>모델의 대지를 지도 가운데에 놓기</button></span>' +
+      '<span class="grp grp-move" hidden><span class="lab">건물 옮기기</span><button type="button" data-map="w" aria-label="서쪽으로">←</button><button type="button" data-map="n" aria-label="북쪽으로">↑</button><button type="button" data-map="s" aria-label="남쪽으로">↓</button><button type="button" data-map="e" aria-label="동쪽으로">→</button><button type="button" data-map="fit">대지로 이동</button></span>';
     $('mapTools').hidden = false;
     msg('');
     webDraw();
@@ -340,65 +354,149 @@
     if (!map) return;
     let s = st();
     if (k === 'style') { s = s || {}; s.style = s.style === 'sat' ? 'map' : 'sat'; io.set(s); setBase(); webTools(); return; }
-    if (k === 'unpick') { if (s) { delete s.parcel; s.bx = 0; s.by = 0; io.set(s); } pickClear(); if (io.parcel) io.parcel(null); return; }
-    if (k === 'here') { const c = map.getCenter(); io.set(Object.assign({ style: 'map' }, s, { lat: c.lat, lng: c.lng, zoom: map.getZoom(), ox: 0, oy: 0, name: (s && s.name) || '' })); webDraw(); return; }
+    if (k === 'unpick') { if (s) { delete s.parcel; delete s.pt; s.bx = 0; s.by = 0; io.set(s); } if (io.parcel) io.parcel(null); webDraw(); return; }
+    if (k === 'here') { const c = map.getCenter(); io.set(Object.assign({ style: 'map' }, s, { lat: c.lat, lng: c.lng, zoom: map.getZoom(), ox: 0, oy: 0, placed: true, name: (s && s.name) || '' })); webDraw(); return; }
     if (!s || !isFinite(s.lat)) return;
-    if (k === 'fit') { if (shapes && geo && geo.ok) map.fitBounds(L.latLngBounds(geo.poly.map(toLL)).pad(0.8)); return; }
-    const step = map.getZoom() >= 19 ? 0.5 : map.getZoom() >= 17 ? 1 : 5;
-    if (geo && geo.src === 'map') { s.bx = (+s.bx || 0) + (k === 'e' ? step : k === 'w' ? -step : 0); s.by = (+s.by || 0) + (k === 'n' ? step : k === 's' ? -step : 0); io.set(s); if (io.moved) io.moved(); else webDraw(); return; }
-    s.ox = (+s.ox || 0) + (k === 'e' ? step : k === 'w' ? -step : 0); s.oy = (+s.oy || 0) + (k === 'n' ? step : k === 's' ? -step : 0);
+    if (k === 'fit') { if (geo && geo.ok) map.fitBounds(L.latLngBounds(geo.poly.map(toLL)).pad(0.8)); return; }
+    const step = map.getZoom() >= 19 ? 0.5 : map.getZoom() >= 17 ? 1 : 5, dx = k === 'e' ? step : k === 'w' ? -step : 0, dy = k === 'n' ? step : k === 's' ? -step : 0;
+    if (modeOf() === 'parcel') { s.bx = (+s.bx || 0) + dx; s.by = (+s.by || 0) + dy; io.set(s); if (io.moved) io.moved(); else webDraw(); return; }
+    s.ox = (+s.ox || 0) + dx; s.oy = (+s.oy || 0) + dy;
     io.set(s); webDraw();
   }
-  // ───── 지도에서 필지 고르기: 누른 자리의 필지(연속지적도)를 읽어 경계와 면적을 보여 주고, 고르면 그 필지를 대지로 쓴다
-  let pickL = null, pickCur = null, pickBusy = false;
-  function pickClear() { if (pickL) { pickL.remove(); pickL = null; } pickCur = null; const b = $('mapPick'); if (b) b.hidden = true; }
+
+  // ───── 지도에서 필지 고르기: 가운데 점 아래의 필지(연속지적도)를 읽어 경계와 면적을 보여 주고, 고르면 그 필지를 대지로 쓴다
+  let pickL = null, pickCur = null, pickSeq = 0, aimT = 0;
+  const dataUrl = (ll, geom) => VW + 'data?service=data&request=GetFeature&version=2.0&format=json&errorformat=json&geometry=' + (geom ? 'true' : 'false') + '&size=1&crs=EPSG:4326&key=' + encodeURIComponent(CFG.vworldKey) +
+    '&domain=' + encodeURIComponent(location.hostname) + '&geomFilter=' + encodeURIComponent('POINT(' + ll.lng.toFixed(7) + ' ' + ll.lat.toFixed(7) + ')') + '&data=LP_PA_CBND_BUBUN';
+  const inRing = (x, y, R) => { let c = false; for (let i = 0, j = R.length - 1; i < R.length; j = i++) { const a = R[i], b = R[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  function pickClear() { pickSeq++; if (pickL) { pickL.remove(); pickL = null; } pickCur = null; const b = $('mapPick'); if (b) b.hidden = true; }
+  function aimSoon() {
+    clearTimeout(aimT);
+    aimT = setTimeout(() => {
+      if (!map || modeOf() !== 'pick') return;
+      webTools();
+      if (map.getZoom() < 16) { pickClear(); return; }
+      pickAt(map.getCenter());
+    }, 260);
+  }
   async function pickAt(ll) {
-    if (!map || pickBusy) return;
-    if (map.getZoom() < 16) { msg('필지를 고르려면 지도를 더 확대하세요. 지적도의 필지 선이 보일 만큼 가까이 가면 됩니다.'); return; }
-    pickBusy = true; msg('필지를 찾는 중입니다.');
-    const url = VW + 'data?service=data&request=GetFeature&version=2.0&format=json&errorformat=json&geometry=true&size=1&crs=EPSG:4326&key=' + encodeURIComponent(CFG.vworldKey) +
-      '&domain=' + encodeURIComponent(location.hostname) + '&geomFilter=' + encodeURIComponent('POINT(' + ll.lng.toFixed(7) + ' ' + ll.lat.toFixed(7) + ')') + '&data=LP_PA_CBND_BUBUN';
+    if (!map) return;
+    if (pickCur && inRing(ll.lat, ll.lng, pickCur.ll)) return; // 이미 보여 주는 필지 안
+    const my = ++pickSeq;
     let j = null;
-    try { j = await jsonp(url); } catch (e) { pickBusy = false; msg('브이월드 지적도에 연결하지 못했습니다. 잠시 뒤에 다시 눌러 보세요.', 'err'); return; }
-    pickBusy = false;
+    try { j = await jsonp(dataUrl(ll, true)); } catch (e) { if (my === pickSeq) msg('브이월드 지적도에 연결하지 못했습니다. 지도를 조금 움직여 다시 읽어 보세요.', 'err'); return; }
+    if (my !== pickSeq || modeOf() !== 'pick') return;
     const r = j && j.response, f = r && r.status === 'OK' ? ((((r.result || {}).featureCollection || {}).features) || [])[0] : null;
-    if (!f || !f.geometry) { msg(r && r.status === 'NOT_FOUND' ? '이 자리에는 필지 자료가 없습니다. 도로나 하천일 수 있습니다.' : '필지를 읽지 못했습니다. 잠시 뒤에 다시 눌러 보세요.', 'err'); return; }
-    const p = parcelOf(f);
-    if (!p) { msg('필지의 경계를 읽지 못했습니다.', 'err'); return; }
+    const p = f && f.geometry ? parcelOf(f, ll) : null;
+    if (!p) { pickClear(); msg(r && r.status === 'NOT_FOUND' ? '가운데 점 아래에는 필지 자료가 없습니다(도로·하천일 수 있습니다). 지도를 조금 옮겨 보세요.' : '필지를 읽지 못했습니다. 지도를 조금 움직여 다시 읽어 보세요.', 'err'); return; }
     msg('');
-    pickClear(); pickCur = p;
-    pickL = L.polygon(p.ll, { color: '#c8402a', weight: 2.5, fillColor: '#c8402a', fillOpacity: 0.12, interactive: false }).addTo(map);
+    if (pickL) pickL.remove();
+    pickCur = p; p.pt = { lat: ll.lat, lng: ll.lng };
+    pickL = L.polygon(p.ll, { color: '#c8402a', weight: 2.5, fillColor: '#c8402a', fillOpacity: 0.08, interactive: false }).addTo(map);
     const t = $('mapPickTxt'); t.textContent = '';
     const b = document.createElement('b'); b.textContent = p.addr || '필지'; t.append(b);
     t.append(document.createTextNode(' · ' + (p.jimok ? '지목 ' + p.jimok + ' · ' : '') + '면적 약 ' + Math.round(p.area).toLocaleString('ko-KR') + ' ㎡' + (p.jiga ? ' · 공시지가 ' + Math.round(p.jiga / 10000).toLocaleString('ko-KR') + '만원/㎡' : '')));
     $('mapPick').hidden = false;
   }
-  // 응답의 필지 하나 → { addr, jibun, jimok, pnu, jiga, lat, lng(기준점 = 꼭짓점 평균), ring(기준점에서 동·북으로 m), area, ll }
-  function parcelOf(f) {
+  // 응답의 필지 하나 → { addr, jibun, jimok, pnu, jiga, lat, lng(기준점 = 꼭짓점 평균), ring(기준점에서 동·북으로 m, 시계 방향), area, ll }
+  // at = 물은 점 {lat, lng}: 조각이 여럿이면 그 점이 든 조각을 쓴다(없으면 가장 큰 조각). full = 꼭짓점을 줄이지 않고 구멍(holes)도 함께 돌려준다
+  function parcelOf(f, at, full) {
     const g = f.geometry, pr = f.properties || {}, polys = g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : [];
-    let best = null, ba = 0;
+    const clean = (R) => { let r = (R || []).filter((q) => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1])); const a0 = r[0], an = r[r.length - 1]; if (r.length > 1 && a0[0] === an[0] && a0[1] === an[1]) r = r.slice(0, -1); return r; };
+    let best = null, ba = -1, hit = null;
     for (const pg of polys) {
-      let ring = (pg && pg[0]) || []; if (ring.length < 4) continue;
-      ring = ring.filter((q) => Array.isArray(q) && isFinite(q[0]) && isFinite(q[1]));
-      const a0 = ring[0], an = ring[ring.length - 1]; if (a0 && an && a0[0] === an[0] && a0[1] === an[1]) ring = ring.slice(0, -1);
-      if (ring.length < 3) continue;
-      while (ring.length > 400) ring = ring.filter((q, i) => i % 2 === 0);
+      let ring = clean(pg && pg[0]); if (ring.length < 3) continue;
+      if (!full) while (ring.length > 400) ring = ring.filter((q, i) => i % 2 === 0);
       let la = 0, ln = 0; for (const q of ring) { ln += q[0]; la += q[1]; } la /= ring.length; ln /= ring.length;
-      const kc = 111320 * Math.cos(la * Math.PI / 180), en = ring.map((q) => [Math.round((q[0] - ln) * kc * 100) / 100, Math.round((q[1] - la) * 111320 * 100) / 100]);
-      let ar = 0; for (let i = 0; i < en.length; i++) { const u = en[i], v = en[(i + 1) % en.length]; ar += u[0] * v[1] - v[0] * u[1]; } ar = Math.abs(ar) / 2;
-      if (ar > ba) { ba = ar; best = { lat: la, lng: ln, ring: en, area: ar, ll: ring.map((q) => [q[1], q[0]]) }; }
+      const kc = 111320 * Math.cos(la * Math.PI / 180), toEN = (q) => [Math.round((q[0] - ln) * kc * 100) / 100, Math.round((q[1] - la) * 111320 * 100) / 100];
+      let en = ring.map(toEN);
+      let ar = 0; for (let i = 0; i < en.length; i++) { const u = en[i], v = en[(i + 1) % en.length]; ar += u[0] * v[1] - v[0] * u[1]; } ar /= 2;
+      if (ar > 0) { en = en.slice().reverse(); ring = ring.slice().reverse(); } // 시계 방향으로 맞춘다(대지 분석의 변 번호와 같게)
+      ar = Math.abs(ar);
+      const one = { lat: la, lng: ln, ring: en, area: ar, ll: ring.map((q) => [q[1], q[0]]) };
+      if (full) one.holes = (pg || []).slice(1).map(clean).filter((h) => h.length >= 3).map((h) => h.map(toEN));
+      if (at && !hit && inRing(at.lat, at.lng, one.ll)) hit = one;
+      if (ar > ba) { ba = ar; best = one; }
     }
+    best = hit || best;
     if (!best || !(best.area > 1)) return null;
-    const jb = String(pr.jibun || '').trim(), m = jb.match(/^([\d\-산 ]+?)\s*([가-힣]{1,2})$/);
-    return Object.assign(best, { addr: String(pr.addr || '').slice(0, 80), jibun: jb.slice(0, 30), jimok: m ? m[2] : '', pnu: String(pr.pnu || '').slice(0, 24), jiga: +pr.jiga || 0 });
+    const jb = String(pr.jibun || '').trim(), m = jb.match(/([가-힣]{1,2})$/);
+    return Object.assign(best, { addr: String(pr.addr || '').slice(0, 80), jibun: jb.slice(0, 30), jimok: m ? m[1] : '', pnu: String(pr.pnu || '').slice(0, 24), jiga: +pr.jiga || 0 });
   }
-  function pickUse() {
+  // 지목 → 변의 종류. 도로(도)는 도로, 공원(공)·하천(천)·구거(구)·유지(유)·제방(제)·철도용지(철)·유원지(원)는 건축이 허용되지 않는 공지로 보고, 그 밖은 인접 대지.
+  // 지목은 지적도의 구분일 뿐이라 건축법의 도로(제2조①11호)나 시행령 제86조⑥의 공지와 꼭 같지는 않다 → 화면에 확인하라고 적는다
+  const kindOfJimok = (j) => (j === '도' ? 'road' : /^(공|천|구|유|제|철|원)$/.test(j) ? 'open' : 'lot');
+  // 필지 둘레 읽기: 변마다 바깥쪽 1.5 m 지점의 필지를 읽어 도로·인접 대지·공지를 가리고, 도로면 그 도로 필지를 가로지른 거리를 도로 너비로 쓴다
+  async function surround(p, onProg) {
+    const kc = 111320 * Math.cos(p.lat * Math.PI / 180), R = p.ring, n = R.length, near = [], voids = [], out = {};
+    let asked = 0;
+    const llOf = (e, nn) => ({ lat: p.lat + nn / 111320, lng: p.lng + e / kc });
+    const fetchAt = async (e, nn) => {
+      const hit = near.find((q) => inAll(e, nn, q.rings)); if (hit) return hit;
+      const void0 = voids.find((v) => Math.hypot(v[0] - e, v[1] - nn) < 4); if (void0) return { none: true };
+      if (++asked > 90) return null;
+      let j = null; try { j = await jsonp(dataUrl(llOf(e, nn), true)); } catch (er) { return null; }
+      const r = j && j.response, f = r && r.status === 'OK' ? ((((r.result || {}).featureCollection || {}).features) || [])[0] : null;
+      if (!f || !f.geometry) { if (r && r.status === 'NOT_FOUND') { voids.push([e, nn]); return { none: true }; } return null; }
+      const q = parcelOf(f, llOf(e, nn), true); if (!q) return null;
+      const dx = (q.lng - p.lng) * kc, dy = (q.lat - p.lat) * 111320, sh = (R) => R.map((v) => [v[0] + dx, v[1] + dy]);
+      const nb = { pnu: q.pnu, jimok: q.jimok, addr: q.addr, self: !!q.pnu && q.pnu === p.pnu, rings: [sh(q.ring)].concat((q.holes || []).map(sh)) };
+      near.push(nb); return nb;
+    };
+    // 점 M에서 방향 d로 나아갈 때 다각형을 벗어나는 거리
+    const inAll = (x, y, rings) => { let c = false; for (const R of rings) if (inRing(x, y, R)) c = !c; return c; }; // 구멍 안은 밖
+    const exitOf = (M, d, rings, tmin) => { let best = Infinity; for (const ring of rings) for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length], ex = b[0] - a[0], ey = b[1] - a[1], den = d[0] * ey - d[1] * ex; if (Math.abs(den) < 1e-9) continue; const t = ((a[0] - M[0]) * ey - (a[1] - M[1]) * ex) / den, u = ((a[0] - M[0]) * d[1] - (a[1] - M[1]) * d[0]) / den; if (u >= -1e-6 && u <= 1 + 1e-6 && t > tmin && t < best) best = t; } return best; };
+    // 점 P에서 바깥으로 나가며 도로 필지를 가로지른 거리. 건너편도 도로 필지면 이어서 잰다(최대 세 필지, 60 m)
+    const roadWidth = async (P, d, off) => {
+      let nb = await fetchAt(P[0] + d[0] * off, P[1] + d[1] * off);
+      if (!nb || nb.none || nb.self || kindOfJimok(nb.jimok) !== 'road') return NaN;
+      let w = exitOf(P, d, nb.rings, off), hops = 0;
+      while (isFinite(w) && w < 60 && hops < 2) {
+        const nx = await fetchAt(P[0] + d[0] * (w + 0.8), P[1] + d[1] * (w + 0.8));
+        if (!nx || nx.none || nx.self || nx === nb || kindOfJimok(nx.jimok) !== 'road') break;
+        const w2 = exitOf(P, d, nx.rings, w + 0.8); if (!isFinite(w2) || w2 <= w + 0.3) break;
+        w = w2; nb = nx; hops++;
+      }
+      return w;
+    };
+    for (let i = 0; i < n; i++) {
+      if (onProg) onProg(i, n);
+      const a = R[i], b = R[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      if (len < 0.6) { out[i] = { t: 'lot', w: '', skip: true }; continue; }
+      const d = [-dy / len, dx / len], M = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      let off = 1.5, nb = await fetchAt(M[0] + d[0] * off, M[1] + d[1] * off);
+      if (nb && nb.self) { off = 3.5; nb = await fetchAt(M[0] + d[0] * off, M[1] + d[1] * off); }
+      if (!nb || nb.self) { out[i] = { t: 'lot', w: '', unsure: true }; continue; }
+      if (nb.none) { out[i] = { t: 'road', w: '', jimok: '', unsure: true }; continue; } // 필지 자료가 없는 땅: 도로·하천인 경우가 많다
+      const kind = kindOfJimok(nb.jimok);
+      if (kind !== 'road') { out[i] = { t: kind, w: '', jimok: nb.jimok, addr: nb.addr }; continue; }
+      // 도로 너비: 변의 1/4·1/2·3/4 지점에서 재어 가운데 값을 쓴다(교차로 쪽으로 길게 재이거나 좁은 자투리에 걸리는 것을 거른다)
+      const ws = [];
+      for (const k of (len > 6 ? [0.5, 0.25, 0.75] : [0.5])) { const P = [a[0] + dx * k, a[1] + dy * k], w = await roadWidth(P, d, off); if (isFinite(w) && w < 80) ws.push(w); }
+      ws.sort((x, y) => x - y);
+      const w = ws.length === 3 ? ws[1] : ws.length ? ws[0] : NaN;
+      out[i] = { t: 'road', w: isFinite(w) ? String(Math.round(w * 10) / 10) : '', jimok: nb.jimok, addr: nb.addr, unsure: !isFinite(w) };
+    }
+    // 아주 짧은 변은 이웃 변을 따른다
+    for (let i = 0; i < n; i++) if (out[i] && out[i].skip) { const pv = out[(i + n - 1) % n], nx = out[(i + 1) % n], src = pv && !pv.skip ? pv : nx && !nx.skip ? nx : null; if (src) out[i] = Object.assign({}, src); }
+    return out;
+  }
+  async function pickUse() {
     const p = pickCur; if (!p || !map) return;
     const s0 = st() || { style: 'map' };
-    io.set(Object.assign({ style: 'map' }, s0, { lat: p.lat, lng: p.lng, name: p.addr, addr: p.addr, zoom: map.getZoom(), ox: 0, oy: 0, bx: 0, by: 0, parcel: { pnu: p.pnu, addr: p.addr, jibun: p.jibun, jimok: p.jimok, jiga: p.jiga, area: Math.round(p.area * 10) / 10, ring: p.ring } }));
+    io.set(Object.assign({ style: 'map' }, s0, { lat: p.lat, lng: p.lng, name: p.addr, addr: p.addr, zoom: map.getZoom(), ox: 0, oy: 0, bx: 0, by: 0, placed: false, pt: p.pt || null,
+      parcel: { pnu: p.pnu, addr: p.addr, jibun: p.jibun, jimok: p.jimok, jiga: p.jiga, area: Math.round(p.area * 10) / 10, ring: p.ring } }));
     pickClear();
-    if (io.parcel) io.parcel(p);
-    if (io.picked) setTimeout(io.picked, 0);
+    if (io.parcel) io.parcel(p);            // 경계와 면적을 대지로
+    if (io.picked) setTimeout(io.picked, 0); // 용도지역·지구
+    // 둘레의 도로와 인접 대지
+    msg('필지 둘레의 도로와 인접 대지를 읽는 중입니다.');
+    let around = null;
+    try { around = await surround(p, (i, n) => msg('필지 둘레의 도로와 인접 대지를 읽는 중입니다 · ' + (i + 1) + ' / ' + n)); } catch (e) { around = null; }
+    const cur = st();
+    if (!cur || !cur.parcel || cur.parcel.pnu !== p.pnu) return; // 그 사이 다른 필지로 바꿨다
+    msg(around ? '' : '필지 둘레를 읽지 못했습니다. 접한 도로는 아래 대지 조건에서 직접 골라 주세요.', around ? '' : 'err');
+    if (io.around) io.around(p, around);
   }
   async function webFind(q) {
     if (busy) return;
@@ -406,7 +504,16 @@
     try {
       const list = await webSearch(q);
       if (!list.length) msg('찾은 곳이 없습니다. 도로명 주소, 지번 주소, 가까운 건물 이름으로 다시 찾아 보세요.', 'err');
-      else { msg(''); showResults(list, (r) => { $('mapResults').hidden = true; io.set(Object.assign({ style: 'map' }, st(), { lat: r.lat, lng: r.lng, name: r.name, addr: r.addr || '', zoom: 18, ox: 0, oy: 0 })); if (io.picked) setTimeout(io.picked, 0); map.setView([r.lat, r.lng], 18); webDraw(); }); }
+      else {
+        msg('');
+        showResults(list, (r) => {
+          $('mapResults').hidden = true;
+          const s = st();
+          // 고른 필지가 없으면 이 주소를 대지 위치로 적어 두고(용도지역 읽기), 지도를 그리로 옮긴다. 가운데 점 아래의 필지를 이어서 읽는다
+          if (!(s && s.parcel)) { io.set(Object.assign({ style: 'map' }, s, { lat: r.lat, lng: r.lng, name: r.name, addr: r.addr || '', zoom: 18, ox: 0, oy: 0, placed: false })); if (io.picked) setTimeout(io.picked, 0); }
+          map.setView([r.lat, r.lng], 18); webDraw();
+        });
+      }
     } catch (e) { msg('브이월드 검색에 연결하지 못했습니다. 잠시 뒤에 다시 시도하세요.', 'err'); }
     busy = false;
   }
@@ -425,7 +532,7 @@
     init(o) {
       io = o;
       if (WEB) {
-        $('mapHint').textContent = '지도에서 대지를 고릅니다. 주소로 찾아간 뒤 지도를 확대해 필지를 누르면 그 필지의 경계와 면적을 읽어 대지로 씁니다. 대지 경계와 건물 윤곽을 지도 위에 겹쳐 봅니다. 지적도와 용도지역, 용도지구, 지구단위계획구역을 켜서 대지에 걸린 규제를 지도에서 확인할 수 있습니다. 주소를 고르거나 "이 위치의 용도지역·지구 읽기"를 누르면 그 위치의 용도지역과 지구·구역 지정을 브이월드에서 읽어 아래 대지 조건에 채웁니다(위치 좌표가 브이월드로 전송됩니다).';
+        $('mapHint').textContent = '지도에서 대지를 고르면 대지 분석이 이어집니다. 주소로 찾아간 뒤 가운데 점을 대지 위에 맞추고 필지를 고르면 경계·면적·용도지역·지역지구·접한 도로를 읽어 판정까지 합니다. 지구단위계획의 세부 지침처럼 이 자료에 없는 것만 따로 확인하면 됩니다(지도를 움직이면 가운데 점의 좌표가 브이월드로 전송됩니다).';
         if (!CFG.vworldKey) { $('mapSearch').hidden = true; msg('브이월드 인증키가 설정되지 않아 지도를 표시하지 못합니다.'); return; }
         $('mapSearch').addEventListener('submit', (e) => { e.preventDefault(); const q = $('mapQ').value.trim(); if (q && map) webFind(q); });
         $('mapTools').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-map]'); if (b) webAct(b.dataset.map); });
