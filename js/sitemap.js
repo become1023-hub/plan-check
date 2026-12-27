@@ -80,9 +80,9 @@
     const X = (p) => (W / 2 + (p[0] - c[0] + ox) * k).toFixed(1), Y = (p) => (H / 2 - (p[1] - c[1] + oy) * k).toFixed(1);
     const path = (poly) => 'M' + poly.map((p) => X(p) + ' ' + Y(p)).join('L') + 'Z';
     let o = '<path d="' + path(geo.poly) + '" fill="none" stroke="#fff" stroke-width="5" stroke-linejoin="round" opacity=".9"/>';
-    o += '<path id="mapSite" d="' + path(geo.poly) + '" fill="rgba(31,85,214,.10)" stroke="#16202e" stroke-width="2" stroke-linejoin="round"/>';
-    for (const P of (geo.bldPolys || [geo.bld])) o += '<path d="' + path(P) + '" fill="rgba(31,85,214,.35)" stroke="#123a9c" stroke-width="1.2" pointer-events="none"/>';
-    for (const e of geo.E) if (e.t !== 'lot') o += '<line x1="' + X(e.a) + '" y1="' + Y(e.a) + '" x2="' + X(e.b) + '" y2="' + Y(e.b) + '" stroke="' + (e.t === 'road' ? '#d97706' : '#2f9e56') + '" stroke-width="4" stroke-linecap="round" pointer-events="none"/>';
+    o += '<path id="mapSite" d="' + path(geo.poly) + '" fill="rgba(17,17,17,.06)" stroke="#111111" stroke-width="2" stroke-linejoin="round"/>';
+    for (const P of (geo.bldPolys || [geo.bld])) o += '<path d="' + path(P) + '" fill="rgba(17,17,17,.38)" stroke="#111111" stroke-width="1.2" pointer-events="none"/>';
+    for (const e of geo.E) if (e.t !== 'lot') o += '<line x1="' + X(e.a) + '" y1="' + Y(e.a) + '" x2="' + X(e.b) + '" y2="' + Y(e.b) + '" stroke="' + (e.t === 'road' ? '#c8402a' : '#111111') + '" stroke-width="' + (e.t === 'road' ? 4 : 2) + '"' + (e.t === 'road' ? '' : ' stroke-dasharray="2 5"') + ' stroke-linecap="round" pointer-events="none"/>';
     svg.innerHTML = o;
   }
   function tools() {
@@ -249,9 +249,9 @@
     if (!s || !isFinite(s.lat) || !geo || !geo.ok) { webTools(); return; }
     shapes = L.layerGroup();
     L.polygon(geo.poly.map(toLL), { color: '#ffffff', weight: 6, opacity: 0.9, fill: false, interactive: false }).addTo(shapes);
-    const site = L.polygon(geo.poly.map(toLL), { color: '#16202e', weight: 2.5, fillColor: '#1f55d6', fillOpacity: 0.08, className: 'map-site' }).addTo(shapes);
-    for (const P of (geo.bldPolys || [geo.bld])) L.polygon(P.map(toLL), { color: '#123a9c', weight: 1.5, fillColor: '#1f55d6', fillOpacity: 0.35, interactive: false }).addTo(shapes);
-    for (const e of geo.E) if (e.t !== 'lot') L.polyline([toLL(e.a), toLL(e.b)], { color: e.t === 'road' ? '#d97706' : '#2f9e56', weight: 5, interactive: false }).addTo(shapes);
+    const site = L.polygon(geo.poly.map(toLL), { color: '#111111', weight: 2.5, fillColor: '#111111', fillOpacity: 0.06, className: 'map-site' }).addTo(shapes);
+    for (const P of (geo.bldPolys || [geo.bld])) L.polygon(P.map(toLL), { color: '#111111', weight: 1.5, fillColor: '#111111', fillOpacity: 0.38, interactive: false }).addTo(shapes);
+    for (const e of geo.E) if (e.t !== 'lot') L.polyline([toLL(e.a), toLL(e.b)], { color: e.t === 'road' ? '#c8402a' : '#111111', weight: e.t === 'road' ? 5 : 3, dashArray: e.t === 'road' ? null : '2 7', interactive: false }).addTo(shapes);
     // 대지를 끌어서 옮기기
     site.on('mousedown', (ev) => {
       const s0 = st(), a = ev.latlng, ox = +s0.ox || 0, oy = +s0.oy || 0, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180);

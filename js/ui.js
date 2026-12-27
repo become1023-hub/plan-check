@@ -295,6 +295,7 @@
       : '층은 슬래브 윗면 높이로만 나눴습니다. ') + '자동으로 읽은 값이 실제 계획과 다르면 오른쪽 칸에 직접 적으세요. 비워 두면 자동 값을 씁니다.';
     $('levelNote').innerHTML = levelNote();
     const basis = (fl) => (facts.mode === 'mass' ? '높이로 추정' : fl.nSlab ? '슬래브 ' + int(fl.nSlab) + '장' : '보 윗면으로 추정');
+    { const sb = $('stackBox'); if (sb) sb.innerHTML = facts.mode === 'frame' ? C.floorStack(facts) : ''; }
     $('floorsTable').innerHTML = '<div class="tblwrap" style="border:0"><table class="tbl"><thead><tr><th>층</th><th class="num">바닥 높이</th><th class="num">층고</th><th class="num">면적</th><th>근거</th></tr></thead><tbody>' +
       facts.floors.slice().reverse().map((fl) => '<tr><th scope="row">' + fl.name + (fl.storey ? ' <span class="sub">파일의 레벨 이름 ' + esc(fl.storey) + '</span>' : '') + '</th><td class="num">' + (fl.y0 - facts.gl >= 0 ? '+' : '−') + Math.abs(fl.y0 - facts.gl).toFixed(2) + ' m</td><td class="num">' + fl.h.toFixed(2) + ' m</td><td class="num">' + int(fl.area) + ' ㎡' + (fl.guess ? ' <span class="sub">추정</span>' : '') + '</td><td>' + basis(fl) + '</td></tr>').join('') + '</tbody></table></div>';
   }
@@ -558,7 +559,8 @@
         (it.note ? '<p class="mth-note">' + esc(it.note) + '</p>' : '') +
         '<details class="mth-more"><summary>선택지 ' + it.opts.length + '가지의 장단점 비교</summary>' + it.opts.map(card).join('') + '<p class="mth-src">장단점의 근거: ' + esc(st.src) + '</p></details></section>';
     }).join('');
-    return '<div class="card"><h4>단계별 공법 고르기</h4><p class="cap" style="margin:0 0 10px">단계마다 쓸 수 있는 공법과 장단점입니다. 이 계획안의 조건으로 고른 권장 공법이 처음에 선택되어 있고, 다른 공법으로 바꾸면 공사 기간과 공사비가 다시 계산됩니다. 공사비 차이에는 공법 자체의 단가와, 기간이 달라져 함께 바뀌는 현장관리비·물가상승분이 들어 있습니다.</p>' + html +
+    const flow = '<div class="flow" role="group" aria-label="단계마다 고른 공법. 누르면 그 단계가 3D로 재생됩니다">' + P.list.map((it) => '<button type="button" data-mplay="' + it.stage.id + '"' + (it.auto ? '' : ' class="is-alt" title="권장과 다른 공법"') + '><small>' + esc(it.stage.name) + '</small><b>' + esc(it.opt.n) + '</b></button>').join('') + '</div>';
+    return '<div class="card"><h4>단계별 공법 고르기</h4>' + flow + '<p class="cap" style="margin:0 0 10px">단계마다 쓸 수 있는 공법과 장단점입니다. 이 계획안의 조건으로 고른 권장 공법이 처음에 선택되어 있고, 다른 공법으로 바꾸면 공사 기간과 공사비가 다시 계산됩니다. 공사비 차이에는 공법 자체의 단가와, 기간이 달라져 함께 바뀌는 현장관리비·물가상승분이 들어 있습니다.</p>' + html +
       (changed ? '<p style="margin-top:10px"><button type="button" class="btn" id="mReset">모두 권장 공법으로 되돌리기</button></p>' : '') + '</div>';
   }
   function renderBuild() {
@@ -810,15 +812,138 @@
   }
 
   // ───────── 탭 ─────────
+  let tabShown = '', curBusy = false;
   function showTab(t, fromHash) {
     if (TABS.indexOf(t) < 0) t = 'plan';
+    const prev = tab;
     tab = t;
-    for (const id of TABS) $('tab-' + id).hidden = id !== t;
-    if (V.ok()) V.showSite(t === 'site');
-    if (t === 'site') SM.show();
-    document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.tab === t) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    const swap = () => {
+      const id = tab;
+      for (const k of TABS) $('tab-' + k).hidden = k !== id;
+      if (V.ok()) V.showSite(id === 'site');
+      if (id === 'site') SM.show();
+      document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.tab === id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+      if (tabShown !== id) enterTab(id);
+      tabShown = id;
+      updateTimeline();
+    };
     if (!fromHash) { try { history.replaceState(null, '', '#' + t); } catch (e) { location.hash = t; } }
-    updateTimeline();
+    const cur = $('curtain'), calm = !cur || !tabShown || t === tabShown || document.hidden || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (calm) { if (!curBusy) swap(); return; }
+    if (curBusy) return; // 넘기는 중이면 끝날 때 마지막으로 고른 챕터가 열린다
+    // 챕터 넘김: 먹색 면이 아래에서 올라와 덮고(번호·이름), 새 챕터를 연 뒤 위로 걷힌다
+    curBusy = true;
+    const r = $('panel').getBoundingClientRect();
+    cur.style.left = r.left + 'px'; cur.style.top = r.top + 'px'; cur.style.width = r.width + 'px'; cur.style.height = Math.max(0, window.innerHeight - r.top) + 'px';
+    $('curNo').textContent = CH[t][0]; $('curName').textContent = CH[t][1];
+    cur.className = 'curtain is-in';
+    setTimeout(() => {
+      $('curNo').textContent = CH[tab][0]; $('curName').textContent = CH[tab][1];
+      swap(); $('panel').scrollTop = 0;
+      cur.className = 'curtain is-out';
+      setTimeout(() => { cur.className = 'curtain'; curBusy = false; }, 540);
+    }, 640);
+  }
+  // 새 챕터의 내용이 위에서부터 차례로 떠오른다
+  function enterTab(id) {
+    const el = $('tab-' + id);
+    if (!el || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    Array.from(el.children).forEach((c, i) => c.style.setProperty('--i', Math.min(i, 14)));
+    el.classList.remove('is-enter'); void el.offsetWidth; el.classList.add('is-enter');
+    clearTimeout(enterTab.h); enterTab.h = setTimeout(() => el.classList.remove('is-enter'), 1900);
+  }
+
+  // ───────── 화면 다듬기: 챕터 머리, 판정 집계, 설명 접기 ─────────
+  const CH = { plan: ['01', '계획안'], site: ['02', '대지 분석'], law: ['03', '법규'], structure: ['04', '구조'], build: ['05', '시공·공정'], cost: ['06', '공사비'], saving: ['07', '절감'], risk: ['08', '위험'] };
+  // 긴 제목 → 열쇠말
+  const SHORT = { '모델에서 읽은 값': '모델 값', '공사 기간은 이렇게 구성됩니다': '기간 구성', '달마다 일하지 못하는 날': '월별 비작업일', '단계별 공법 고르기': '공법', '이 금액이 어느 수준인지': '수준 비교', '직접비는 어디에 쓰이나': '직접비 구성', '직접비에서 총공사비까지': '총공사비 구성', '무엇이 공사비를 얼마나 흔드는가': '변동 요인', '모두 합쳤을 때의 분포': '합산 분포', '사유별 가능성과 생겼을 때의 평균 일수': '지연 사유', '공사비가 달라지는 폭': '공사비 변동', '공기가 늦어지는 사유': '공기 지연', '고른 공법이 위험에 준 영향': '공법의 영향', '지을 수 있는 최대 규모': '최대 규모', '건축선과 건축 가능 영역': '건축선 · 건축 가능 영역', '대지에 딸린 의무': '대지 의무', '법으로 정한 구조 절차와 기준': '구조 법규', '구조 형식별 경제 스팬과 이 계획안': '경제 스팬', '기준층 층고 구성': '층고 구성', '용도지역에서 지을 수 있는 용도인가': '허용 용도', '대지 안의 공지(경계에서 띄울 거리)': '대지 안의 공지', '일조 높이 제한(정북 방향)': '일조 높이 제한', '높이·층수·면적을 세는 방법': '산정 방법', '겹쳐 지정된 지역·지구': '지역·지구', '갖춰야 하는 소방시설': '소방시설', '장애인·노인·임산부 등 편의시설': '편의시설', '에너지 절약과 제로에너지건축물': '에너지', '허가 전에 거치는 심의와 평가': '심의·평가', '높은 층고의 거푸집·동바리': '거푸집·동바리', '긴 스팬·캔틸레버의 시공 방법': '긴 스팬·캔틸레버', '지하 굴착과 흙막이': '굴착·흙막이', '용도와 구조 형식의 궁합': '용도와 구조', '부재별 단면(대표 부재 밖)': '그 밖의 부재', '기둥의 수직 연속성(전이)': '기둥 연속성', '캔틸레버(내민 구조)': '캔틸레버', '횡력 저항(바람·지진)': '횡력 저항', '평면·입면의 정형성': '정형성', '층고 구성과 천장고': '층고·천장고', '층수·높이와 구조 형식': '층수·높이' };
+  const openRows = new Set(); // 펼쳐 둔 줄(다시 그려도 유지)
+  let polishing = false, polishRaf = 0, panelObs = null;
+  function foldNote(p, label) {
+    if (!p || !p.parentNode || p.closest('details') || p.textContent.trim().length < 48) return;
+    const d = document.createElement('details'); d.className = 'why';
+    const s = document.createElement('summary'); s.textContent = label; d.appendChild(s);
+    p.parentNode.insertBefore(d, p); d.appendChild(p);
+  }
+  function polish(id) {
+    const t = $('tab-' + id);
+    if (!t) return;
+    t.querySelectorAll('h3, h4').forEach((h) => { const s = SHORT[h.textContent.trim()]; if (s) h.textContent = s; });
+    // 챕터 머리: 번호·이름, 판정 집계(재검토·확인·적합·안내)와 비율 막대, 요약 문장은 접어서
+    let head = t.querySelector(':scope > .ch-head');
+    if (!head) { head = document.createElement('header'); head.className = 'ch-head'; t.insertBefore(head, t.firstChild); }
+    const n = { bad: 0, warn: 0, ok: 0, info: 0 };
+    t.querySelectorAll('.chk-card').forEach((c) => { const p = c.querySelector('.chk-head .pill'); n[!p ? 'info' : p.classList.contains('is-bad') ? 'bad' : p.classList.contains('is-warn') ? 'warn' : p.classList.contains('is-ok') ? 'ok' : 'info']++; });
+    const tot = n.bad + n.warn + n.ok + n.info, lead = t.querySelector('.lead'), lt = lead ? lead.innerHTML : '';
+    const sig = id + '|' + n.bad + ',' + n.warn + ',' + n.ok + ',' + n.info + '|' + lt;
+    if (head.dataset.sig !== sig) {
+      const wasOpen = !!(head.querySelector('.ch-sum') && head.querySelector('.ch-sum').open);
+      head.dataset.sig = sig;
+      const cell = (k, label) => '<div class="is-' + k + (n[k] ? '' : ' is-zero') + '"><b>' + n[k] + '</b><span>' + label + '</span></div>';
+      head.innerHTML = '<div class="ch-t"><span class="ch-no">' + CH[id][0] + '</span><h2>' + CH[id][1] + '</h2></div>' +
+        (tot ? '<div class="ch-tally" role="img" aria-label="재검토 ' + n.bad + '건, 확인 ' + n.warn + '건, 적합 ' + n.ok + '건, 안내 ' + n.info + '건">' + cell('bad', '재검토') + cell('warn', '확인') + cell('ok', '적합') + cell('info', '안내') + '</div><div class="ch-bar" aria-hidden="true">' + ['bad', 'warn', 'ok', 'info'].filter((k) => n[k]).map((k) => '<i class="is-' + k + '" style="flex:' + n[k] + '"></i>').join('') + '</div>' : '') +
+        (lt.trim() ? '<details class="ch-sum"' + (wasOpen ? ' open' : '') + '><summary>요약</summary><p>' + lt + '</p></details>' : '');
+    }
+    // 검토 항목은 한 줄로 접고, 누르면 이유·근거·계산이 펼쳐진다
+    t.querySelectorAll('.chk-card').forEach((c) => {
+      const hd = c.querySelector(':scope > .chk-head'); if (!hd) return;
+      const h4 = hd.querySelector('h4'), key = id + '|' + (h4 ? h4.textContent : '');
+      c.dataset.key = key;
+      const open = openRows.has(key);
+      c.classList.toggle('is-open', open);
+      hd.setAttribute('role', 'button'); hd.tabIndex = 0; hd.setAttribute('aria-expanded', String(open));
+    });
+    t.querySelectorAll('.mth').forEach((c) => { const h5 = c.querySelector('h5'), key = id + '|m|' + (h5 ? h5.textContent : ''); c.dataset.key = key; c.classList.toggle('is-open', openRows.has(key)); });
+    t.querySelectorAll('.sv').forEach((c) => { const h4 = c.querySelector('h4'), key = id + '|s|' + (h4 ? h4.textContent : ''); c.dataset.key = key; c.classList.toggle('is-open', openRows.has(key)); const hd = c.querySelector('.sv-head'); if (hd) { hd.setAttribute('role', 'button'); hd.tabIndex = 0; hd.setAttribute('aria-expanded', String(openRows.has(key))); } });
+    // 설명 글은 접어 둔다
+    t.querySelectorAll('.card > p.cap, .card > p.hint, :scope > p.hint, :scope > p.cap, .fold-body > p.cap, .form-note').forEach((p) => foldNote(p, '설명'));
+    // 표 안의 풀이 글: 제목 옆 '설명'으로 켜고 끈다
+    t.querySelectorAll('.card').forEach((c) => {
+      const h = c.querySelector(':scope > h4');
+      if (!h || h.querySelector('.sub-tg') || !c.querySelector('.tbl th .sub, .tbl td.wide .sub')) return;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'sub-tg'; b.textContent = '설명 +'; b.setAttribute('aria-pressed', 'false');
+      b.addEventListener('click', () => { const on = c.classList.toggle('show-sub'); b.textContent = on ? '설명 −' : '설명 +'; b.setAttribute('aria-pressed', String(on)); });
+      h.appendChild(b);
+    });
+    // 다음 챕터로
+    const i = TABS.indexOf(id), nx = TABS[(i + 1) % TABS.length];
+    let next = t.querySelector(':scope > .ch-next');
+    if (!next) { next = document.createElement('a'); next.className = 'ch-next'; next.href = '#' + nx; next.setAttribute('data-go', nx); next.innerHTML = '<small>' + (i === TABS.length - 1 ? '처음으로' : '다음') + '</small><b>' + CH[nx][0] + ' ' + CH[nx][1] + ' <i>→</i></b>'; }
+    if (t.lastElementChild !== next) t.appendChild(next);
+  }
+  function polishAll() {
+    if (polishing) return;
+    polishing = true;
+    try { for (const id of TABS) polish(id); } catch (e) { if (window.console) console.warn('polish', e); }
+    if (panelObs) panelObs.takeRecords();
+    polishing = false;
+  }
+  function watchPanel() {
+    const p = $('panel');
+    if (!p || !window.MutationObserver) return;
+    panelObs = new MutationObserver(() => { if (polishing) return; cancelAnimationFrame(polishRaf); polishRaf = requestAnimationFrame(polishAll); });
+    panelObs.observe(p, { childList: true, subtree: true });
+    const toggle = (el) => {
+      const c = el.closest('.chk-card, .mth, .sv'); if (!c || !c.dataset.key) return;
+      const open = !c.classList.contains('is-open');
+      if (open) openRows.add(c.dataset.key); else openRows.delete(c.dataset.key);
+      c.classList.toggle('is-open', open);
+      const hd = c.querySelector(':scope > .chk-head, :scope > .sv-head'); if (hd) hd.setAttribute('aria-expanded', String(open));
+    };
+    p.addEventListener('click', (e) => { const hd = e.target.closest && e.target.closest('.chk-head, .mth-head, .sv-head'); if (hd && !e.target.closest('a, button, input, select, label')) toggle(hd); });
+    p.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && (e.target.classList.contains('chk-head') || e.target.classList.contains('sv-head'))) { e.preventDefault(); toggle(e.target); } });
+    polishAll();
+  }
+  // 화면 밝기: 고르지 않으면 기기 설정을 따른다
+  function initTheme() {
+    let saved = null; try { saved = localStorage.getItem('plancheck.theme.v1'); } catch (e) { saved = null; }
+    const apply = (v) => {
+      if (v === 'light' || v === 'dark') document.documentElement.setAttribute('data-theme', v); else document.documentElement.removeAttribute('data-theme');
+      const eff = v === 'light' || v === 'dark' ? v : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.querySelectorAll('[data-theme-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.getAttribute('data-theme-set') === eff)));
+    };
+    apply(saved);
+    document.querySelectorAll('[data-theme-set]').forEach((b) => b.addEventListener('click', () => { const v = b.getAttribute('data-theme-set'); try { localStorage.setItem('plancheck.theme.v1', v); } catch (e) { /* 저장 못 해도 화면은 바뀐다 */ } apply(v); if (res) renderAll(); }));
   }
 
   // ───────── 공정 재생 ─────────
@@ -1258,12 +1383,14 @@
     S.grade = valid(D.GRADES, S.grade, 'std'); S.site = valid(D.SITES, S.site, 'city'); S.soil = valid(D.SOILS, S.soil, 'normal');
     buildForms();
     bind();
+    initTheme();
     const ok = V.init($('viewport'));
     if (!ok) { $('vpMsg').hidden = false; $('vpMsg').textContent = '이 브라우저에서는 3D 보기를 열 수 없습니다. 검토 결과는 오른쪽에서 그대로 볼 수 있습니다.'; }
     setModel(M.sampleModel());
     buildForms();
     const h = location.hash.replace('#', '');
     showTab(TABS.indexOf(h) >= 0 ? h : (saved && saved.tab) || 'plan', true);
+    watchPanel();
   }
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(() => ({ s: persistable(), tab }));

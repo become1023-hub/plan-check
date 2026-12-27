@@ -10,13 +10,14 @@
   let simSig = '', simT = null, simAll = true, simClock = 0, lastTs = 0, fly = null, clipF = null; // 공정 시뮬레이션: 만든 장면의 표식, 지금 시점, 장비 시계, 시점 이동, 기초 타설 단면
   let hi = false, onPick = null, picked = null, pickMesh = null; // 추정 강조 켬/끔, 객체를 눌렀을 때 부를 함수, 고른 객체
 
+  // 모노톤: 건물은 흰색~회색, 지금 하는 일은 먹색, 문제는 빨강 하나
   const PAL = {
-    light: { bg: 0xe9edf3, grid: 0xc3cbd8, grid2: 0xd9dee7, active: 0xf47230, bad: 0xdc3c3d, edge: 0x1b2636, guess: 0xe0a100, none: 0x9a5bd6, user: 0x1f9d73, dim: 0xcfd5de, pick: 0xf47230,
-      cat: { column: 0x2f4a6d, beam: 0x4a6a94, slab: 0xc3ccd9, wall: 0x8f9bad, roof: 0xa3aebd, found: 0x756f66, stair: 0xa9b2bf, env: 0x7fb7c9, other: 0xd2d7df, mass: 0xaeb8c6 },
-      sim: { ground: 0xdde2e9, soil: 0xb49a78, steel: 0x4c5563, wall: 0x9aa3b0, equip: 0xf2b632, dark: 0x2c3442, conc: 0xcfd5dd, form: 0xd98f3e, pour: 0x9fb0c4, fence: 0xf4f6f9, duct: 0x5aa3c7, fin: 0xf3ead7, tree: 0x4f9d69, load: 0xdc3c3d, tent: 0x7fb7c9, scaf: 0x4c5563 } },
-    dark: { bg: 0x0c121c, grid: 0x2a3649, grid2: 0x1a2332, active: 0xf47230, bad: 0xf0696a, edge: 0x05080d, guess: 0xf2b632, none: 0xb18cf0, user: 0x3fc79a, dim: 0x364154, pick: 0xff8a4d,
-      cat: { column: 0x8fb0de, beam: 0x6f93c7, slab: 0x4a566a, wall: 0x66738a, roof: 0x58647a, found: 0x8a8172, stair: 0x5d6980, env: 0x4f9db5, other: 0x3d4759, mass: 0x5a667c },
-      sim: { ground: 0x161d29, soil: 0x6b5a45, steel: 0x9aa6b8, wall: 0x5d6980, equip: 0xf2b632, dark: 0xc9d2e0, conc: 0x55617a, form: 0xd98f3e, pour: 0x7d8ca6, fence: 0x2a3649, duct: 0x4f9db5, fin: 0x6d6a5c, tree: 0x4f9d69, load: 0xf0696a, tent: 0x4f9db5, scaf: 0x9aa6b8 } }
+    light: { bg: 0xffffff, grid: 0xdcdcdc, grid2: 0xececec, active: 0x111111, bad: 0xc8402a, edge: 0x111111, guess: 0x8a8a8a, none: 0xc8402a, user: 0x111111, dim: 0xe6e6e6, pick: 0xc8402a,
+      cat: { column: 0x9a9a9a, beam: 0xb4b4b4, slab: 0xf2f2f2, wall: 0xd2d2d2, roof: 0xe4e4e4, found: 0x8a8a8a, stair: 0xc4c4c4, env: 0xbfc6cc, other: 0xeaeaea, mass: 0xdedede },
+      sim: { ground: 0xf3f3f3, soil: 0xcfc8bd, steel: 0x4a4a4a, wall: 0xa8a8a8, equip: 0x1a1a1a, dark: 0x3a3a3a, conc: 0xd8d8d8, form: 0x111111, pour: 0x6f6f6f, fence: 0xfafafa, duct: 0x6a6a6a, fin: 0xffffff, tree: 0x8f8f8f, load: 0xc8402a, tent: 0x9a9a9a, scaf: 0x6a6a6a } },
+    dark: { bg: 0x0d0d0d, grid: 0x2a2a2a, grid2: 0x1a1a1a, active: 0xededed, bad: 0xe2664c, edge: 0x000000, guess: 0x8a8a8a, none: 0xe2664c, user: 0xededed, dim: 0x2a2a2a, pick: 0xe2664c,
+      cat: { column: 0x8a8a8a, beam: 0x6f6f6f, slab: 0x2e2e2e, wall: 0x4a4a4a, roof: 0x3a3a3a, found: 0x777777, stair: 0x555555, env: 0x5a6066, other: 0x333333, mass: 0x444444 },
+      sim: { ground: 0x161616, soil: 0x4a443c, steel: 0xb4b4b4, wall: 0x6a6a6a, equip: 0xededed, dark: 0xc8c8c8, conc: 0x505050, form: 0xededed, pour: 0x9a9a9a, fence: 0x222222, duct: 0x9a9a9a, fin: 0x444444, tree: 0x6a6a6a, load: 0xe2664c, tent: 0x8a8a8a, scaf: 0x9a9a9a } }
   };
   function theme() {
     const t = document.documentElement.getAttribute('data-theme');
@@ -233,7 +234,7 @@
       const g = { cat: bk.cat, fi: bk.fi, special: bk.special, src: bk.src, mesh, edges: null, list: bk.list, ends };
       if (withEdges && bk.cat !== 'env') {
         const eg = new THREE.EdgesGeometry(geo, 28);
-        const em = new THREE.LineBasicMaterial({ color: pal().edge, transparent: true, opacity: theme() === 'dark' ? 0.55 : 0.28 });
+        const em = new THREE.LineBasicMaterial({ color: pal().edge, transparent: true, opacity: theme() === 'dark' ? 0.7 : 0.42 });
         if (bk.cat === 'mass') em.clippingPlanes = [clip];
         if (bk.cat === 'found') em.clippingPlanes = [clipF];
         g.edges = new THREE.LineSegments(eg, em);

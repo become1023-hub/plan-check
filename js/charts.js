@@ -131,6 +131,26 @@
   };
 
   const TASK_COLOR = { prep: 'ind', wall: 'ground', earth: 'ground', found: 'ground', tdcol: 'frame', sub: 'frame', frame: 'frame', tcup: 'etc', tcdown: 'etc', env: 'env', mep: 'mep', mepE: 'mep', elev: 'mep', fin: 'fin', land: 'etc', comm: 'ind', close: 'ind' };
+  // 층 쌓임 그림: 층마다 높이(세로)와 바닥면적(가로)을 막대로. 지하는 빗금, 옥탑은 점선
+  C.floorStack = function (f) {
+    const fl = (f.floors || []).slice().reverse();
+    if (!fl.length) return '';
+    const W = 560, L = 54, R = 150, bw = W - L - R, maxA = Math.max(...fl.map((x) => x.area || 0), 1), totH = fl.reduce((a, x) => a + x.h, 0) || 1;
+    const k = Math.max(110, Math.min(250, totH * 7)) / totH, minH = 15;
+    let y = 8, out = '', gy = null;
+    const pent = f.pent ? f.pent.floors : 0;
+    fl.forEach((x, i) => {
+      const h = Math.max(minH, x.h * k), w = Math.max(8, bw * (x.area || 0) / maxA), isP = !x.below && i < pent;
+      if (x.below && gy == null) gy = y;
+      out += '<rect x="' + L + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + (h - 2).toFixed(1) + '" fill="' + (x.below ? 'url(#stkH)' : isP ? 'none' : 'var(--s6)') + '" stroke="var(--ink)" stroke-width="' + (isP ? 0.8 : 1) + '"' + (isP ? ' stroke-dasharray="3 3"' : '') + '><title>' + esc(x.name + ' · 층고 ' + x.h.toFixed(2) + ' m · ' + Math.round(x.area).toLocaleString('ko-KR') + '㎡') + '</title></rect>' +
+        '<text class="nm" x="' + (L - 10) + '" y="' + (y + h / 2 + 2).toFixed(1) + '" text-anchor="end">' + esc(x.name) + '</text>' +
+        '<text x="' + (L + w + 10).toFixed(1) + '" y="' + (y + h / 2 + 2).toFixed(1) + '">' + x.h.toFixed(1) + ' m · ' + Math.round(x.area).toLocaleString('ko-KR') + '㎡' + (x.guess ? ' (추정)' : '') + '</text>';
+      y += h;
+    });
+    if (gy == null) gy = y;
+    out += '<line x1="' + (L - 46) + '" x2="' + (W - 4) + '" y1="' + (gy - 1).toFixed(1) + '" y2="' + (gy - 1).toFixed(1) + '" stroke="var(--ink)" stroke-width="1"/><text x="' + (W - 4) + '" y="' + (gy - 6).toFixed(1) + '" text-anchor="end">GL</text>';
+    return '<svg class="stack" viewBox="0 0 ' + W + ' ' + (y + 8).toFixed(0) + '" role="img" aria-label="층별 높이와 바닥면적"><defs><pattern id="stkH" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="var(--ink-3)" stroke-width="1"/></pattern></defs>' + out + '</svg>';
+  };
   C.dateAt = function (sc, day) {
     const A = root.BimAnalysis;
     const m = A.monthOf(sc.start, Math.max(0, day));

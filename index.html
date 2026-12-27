@@ -5,38 +5,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>건축계획안 시공 검토</title>
 <meta name="claude:search" content="건축학과 학생이 완성한 건축계획안의 3D 모델(Rhino 3DM, SketchUp SKP, Revit RVT, AutoCAD DWG, IFC)을 올리면 건축 법규, 대지 조건(건폐율·용적률·건축선·일조), 구조 가능성, 시공성과 공정, 공사비 구성, 절감 대안, 위험을 개략 검토해 주는 도구입니다. 왼쪽에 3D 보기와 공정 재생, 오른쪽에 판정 카드와 그래프가 있는 도면 표제란 풍의 화면입니다. BIM 4D·5D 시공 시뮬레이터, 건축 구조·공사비 검토기라고도 부를 수 있습니다.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Gothic+A1:wght@600;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
-/* 도면 표제란과 청사진 잉크에서 가져온 차분한 도구 화면. 왼쪽 3D, 오른쪽 검토 패널. */
+/* 모노톤: 흰 바탕, 먹색 글자, 가는 선. 강조는 빨강 하나(확인·재검토). 어두운 화면은 그대로 뒤집는다. */
 :root{
-  --paper:#eef1f5; --surface:#ffffff; --sunk:#f5f7fa; --ink:#16202e; --ink-2:#526078; --line:#d3dae5;
-  --accent:#1f55d6; --accent-soft:#e4ecfc;
-  --ok:#0b7a25; --ok-mark:#0aac23; --ok-bg:#e6f5ea; --warn:#8f5600; --warn-mark:#fbb315; --warn-bg:#fdf1d7; --bad:#b82a2b; --bad-mark:#dc3c3d; --bad-bg:#fbe6e6;
-  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s-ind:#8f9aac; --s-esc:#c5ccd8;
-  --display:"Gothic A1","IBM Plex Sans KR",system-ui,sans-serif; --body:"IBM Plex Sans KR",system-ui,-apple-system,"Malgun Gothic",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --paper:#ffffff; --surface:#ffffff; --sunk:#f5f5f5; --ink:#111111; --ink-2:#6a6a6a; --ink-3:#a3a3a3; --line:#e5e5e5;
+  --accent:#111111; --accent-soft:#f1f1f1; --red:#c8402a;
+  --ok:#111111; --ok-mark:#111111; --ok-bg:#f5f5f5; --warn:#c8402a; --warn-mark:#c8402a; --warn-bg:#f5f5f5; --bad:#c8402a; --bad-mark:#c8402a; --bad-bg:#f5f5f5;
+  --s1:#111111; --s2:#4a4a4a; --s3:#7a7a7a; --s4:#a6a6a6; --s5:#c8c8c8; --s6:#e0e0e0; --s-ind:#b8b8b8; --s-esc:#dadada;
+  --display:"Pretendard Variable",Pretendard,system-ui,-apple-system,"Malgun Gothic",sans-serif; --body:var(--display); --mono:var(--display);
+  --ease:cubic-bezier(.16,1,.3,1); --ease-io:cubic-bezier(.76,0,.24,1);
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
-  --paper:#0b111a; --surface:#141d2b; --sunk:#101824; --ink:#e7ecf4; --ink-2:#98a6bc; --line:#293447;
-  --accent:#7aa2ff; --accent-soft:#1a2a4b;
-  --ok:#4fd36b; --ok-mark:#0aac23; --ok-bg:#12301c; --warn:#fbb315; --warn-mark:#fbb315; --warn-bg:#3a2c0a; --bad:#f47f80; --bad-mark:#dc3c3d; --bad-bg:#3a1719;
-  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s-ind:#66738a; --s-esc:#3b475a;}}
+  --paper:#0d0d0d; --surface:#0d0d0d; --sunk:#171717; --ink:#ededed; --ink-2:#9a9a9a; --ink-3:#5c5c5c; --line:#262626;
+  --accent:#ededed; --accent-soft:#1b1b1b; --red:#e2664c;
+  --ok:#ededed; --ok-mark:#ededed; --ok-bg:#171717; --warn:#e2664c; --warn-mark:#e2664c; --warn-bg:#171717; --bad:#e2664c; --bad-mark:#e2664c; --bad-bg:#171717;
+  --s1:#ededed; --s2:#b4b4b4; --s3:#8a8a8a; --s4:#646464; --s5:#454545; --s6:#2e2e2e; --s-ind:#505050; --s-esc:#333333;}}
 :root[data-theme="dark"]{color-scheme:dark;
-  --paper:#0b111a; --surface:#141d2b; --sunk:#101824; --ink:#e7ecf4; --ink-2:#98a6bc; --line:#293447;
-  --accent:#7aa2ff; --accent-soft:#1a2a4b;
-  --ok:#4fd36b; --ok-mark:#0aac23; --ok-bg:#12301c; --warn:#fbb315; --warn-mark:#fbb315; --warn-bg:#3a2c0a; --bad:#f47f80; --bad-mark:#dc3c3d; --bad-bg:#3a1719;
-  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s-ind:#66738a; --s-esc:#3b475a;}
+  --paper:#0d0d0d; --surface:#0d0d0d; --sunk:#171717; --ink:#ededed; --ink-2:#9a9a9a; --ink-3:#5c5c5c; --line:#262626;
+  --accent:#ededed; --accent-soft:#1b1b1b; --red:#e2664c;
+  --ok:#ededed; --ok-mark:#ededed; --ok-bg:#171717; --warn:#e2664c; --warn-mark:#e2664c; --warn-bg:#171717; --bad:#e2664c; --bad-mark:#e2664c; --bad-bg:#171717;
+  --s1:#ededed; --s2:#b4b4b4; --s3:#8a8a8a; --s4:#646464; --s5:#454545; --s6:#2e2e2e; --s-ind:#505050; --s-esc:#333333;}
 html,body{height:100%;margin:0}
 body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-webkit-font-smoothing:antialiased}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/mono.css">
 </head>
 <body>
 <div class="app">
   <header class="tb">
     <div class="tb-name">
-      <span class="tb-kicker">건축계획안 시공 검토</span>
+      <span class="tb-kicker" title="건축계획안 시공 검토">PLAN CHECK</span>
       <h1 id="tbProject">예시 계획안 · 도서관</h1>
     </div>
     <dl class="tb-cells">
@@ -47,7 +48,8 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
       <div><dt>모델</dt><dd id="tbFile"><span class="tag">예시</span></dd></div>
     </dl>
     <div class="tb-actions">
-      <button type="button" class="btn btn-primary" id="btnOpen">모델 파일 열기</button>
+      <div class="theme" role="group" aria-label="화면 밝기"><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button></div>
+      <button type="button" class="btn btn-primary" id="btnOpen">파일 열기</button>
       <input type="file" id="fileInput" hidden multiple accept=".3dm,.skp,.ifc,.rvt,.dwg,.pdf">
     </div>
   </header>
@@ -85,8 +87,9 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
       <div class="tab" id="tab-plan">
         <div class="drop" id="dropZone">
           <div>
-            <h2>계획안 모델 올리기</h2>
-            <p>Rhino(.3dm), SketchUp(.skp), Revit(.rvt), AutoCAD(.dwg) 파일을 그대로 읽습니다. Revit에서 내보낸 IFC(.ifc)도 읽습니다. 파일은 이 브라우저 안에서만 처리되고 어디에도 전송되지 않습니다.</p>
+            <h2>모델 · 도면 올리기</h2>
+            <div class="fmt" aria-label="읽는 파일"><span>3DM</span><span>SKP</span><span>RVT</span><span>DWG</span><span>IFC</span><span>PDF 도면</span></div>
+            <p>브라우저 안에서만 처리 · 전송 없음</p>
           </div>
           <div class="drop-actions">
             <button type="button" class="btn btn-primary" id="btnOpen2">파일 고르기</button>
@@ -130,6 +133,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         </form>
 
         <h3 class="sec">모델에서 읽은 값</h3>
+        <div id="stackBox"></div>
         <p class="hint" id="factsHint">자동으로 읽은 값이 실제 계획과 다르면 오른쪽 칸에 직접 적으세요. 비워 두면 자동 값을 씁니다.</p>
         <div id="factsTable"></div>
         <div id="levelNote"></div>
@@ -319,6 +323,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <script src="js/sitemap.js"></script>
 <script src="js/pdfplan.js"></script>
 <script src="js/ui.js"></script>
+<div class="curtain" id="curtain" aria-hidden="true"><b id="curNo"></b><span id="curName"></span></div>
 <dialog id="dwgView" class="dwg-view" aria-label="도면 크게 보기"><form method="dialog"><button class="btn btn-ghost dwg-close" aria-label="닫기">닫기</button></form><p id="dwgViewCap"></p><img id="dwgViewImg" alt=""></dialog>
 </body>
 </html>
