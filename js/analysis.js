@@ -349,6 +349,7 @@
   // 틀: 국토교통부 「공공 건설공사의 공사기간 산정기준」(고시 제2024-1021호, 2025. 1. 6. 시행)
   //     공사기간 = 준비기간 + 작업일수 + 비작업일수 + 정리기간 (제6조)
   //     비작업일수 = 기상(A) + 토·일과 공휴일(B) − 겹치는 날(A × B ÷ 달력일수) (제8조, 가이드라인). 주 5일 근무
+  //     기상(A): 2026년 가이드라인 본문의 적용 기준 예시와 부록 3의 지역별 일수(wxdata.js)
   //     작업일수 = 수량 ÷ 하루 작업량, 또는 층당 일수 같은 실적값 (제11조)
   const DAY = 30.44;
   // 층당 골조 작업일수 [빠른 경우, 표준, 늦은 경우]. 벽식·무량판·라멘은 문헌, 나머지는 가정
@@ -587,7 +588,7 @@
       supStart, frameEnd: frame.end, envStart, envEnd, finStart, finEnd, parts, cal, coldLabel, band, prepDays, closeDays, prepBase, subPours, sysForm, pilo: pilo && sys.wet, aptFin, elevDays, cars, excRate: nB > 0 ? 380 : 0,
       perFloor: nA ? frameDur / nA : 0, cycBase: (CYC[sys.id] || CYC.rcframe).slice(), cycSrc: CYC_SRC[sys.id] || '가정',
       cyc: (CYC[sys.id] || CYC.rcframe).map((x) => x * formF * craneF),
-      wx: { id: wx.id, name: wx.name, sido: wx.sido, how: wx.how, km: wx.km, snow: wx.snowName },
+      wx: { id: wx.id, name: wx.name, sido: wx.sido, how: wx.how, km: wx.km, ref: wx.ref || '' },
       costSpan: { earth: { start: (wall || earth).start, end: earth.end }, mep: { start: mepR.start, end: mepE.end } }
     };
     if (o.band == null) {

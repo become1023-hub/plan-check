@@ -182,10 +182,10 @@
   };
   // 달마다의 비작업일(세로 누적 막대): 토·일, 평일 공휴일, 기상(겹치는 날 제외)
   C.nonwork = function (sc) {
-    const n = sc.cal.length, x0 = 30, x1 = 596, top = 10, base = 132, max = 20;
+    const n = sc.cal.length, x0 = 30, x1 = 596, top = 10, base = 132, max = 30;
     const bw = (x1 - x0) / n, Y = (v) => base - (base - top) * v / max;
     let out = '';
-    for (const v of [0, 5, 10, 15, 20]) out += '<line x1="' + x0 + '" x2="' + x1 + '" y1="' + Y(v) + '" y2="' + Y(v) + '" class="grid"/><text x="' + (x0 - 5) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>';
+    for (const v of [0, 10, 20, 30]) out += '<line x1="' + x0 + '" x2="' + x1 + '" y1="' + Y(v) + '" y2="' + Y(v) + '" class="grid"/><text x="' + (x0 - 5) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + v + '</text>';
     const step = n <= 14 ? 1 : n <= 30 ? 3 : 6;
     let seg = null; const segs = [];
     sc.cal.forEach((c, i) => {
