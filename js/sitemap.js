@@ -258,8 +258,9 @@
       const s0 = st(), a = ev.latlng, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180), bx = +s0.bx || 0, by = +s0.by || 0, base = blds.map((q) => q.getLatLngs());
       map.dragging.disable();
       const shift = (dLat, dLng) => blds.forEach((q, i) => q.setLatLngs(base[i].map((ring) => ring.map((p) => [p.lat + dLat, p.lng + dLng]))));
-      const move = (m) => shift(m.latlng.lat - a.lat, m.latlng.lng - a.lng);
-      const end = (m) => { map.off('mousemove', move); map.dragging.enable(); s0.bx = bx + (m.latlng.lng - a.lng) * kc; s0.by = by + (m.latlng.lat - a.lat) * k; io.set(s0); if (io.moved) io.moved(); else webDraw(); };
+      let moved = false; const p0 = ev.containerPoint;
+      const move = (m) => { if (!moved && p0 && m.containerPoint && p0.distanceTo(m.containerPoint) < 4) return; moved = true; shift(m.latlng.lat - a.lat, m.latlng.lng - a.lng); };
+      const end = (m) => { map.off('mousemove', move); map.dragging.enable(); if (!moved) { pickAt(a); return; } s0.bx = bx + (m.latlng.lng - a.lng) * kc; s0.by = by + (m.latlng.lat - a.lat) * k; io.set(s0); if (io.moved) io.moved(); else webDraw(); };
       map.on('mousemove', move); map.once('mouseup', end);
       if (ev.originalEvent) { ev.originalEvent.preventDefault(); ev.originalEvent.stopPropagation(); }
     });
@@ -268,8 +269,10 @@
     site.on('mousedown', (ev) => {
       const s0 = st(), a = ev.latlng, ox = +s0.ox || 0, oy = +s0.oy || 0, k = 111320, kc = k * Math.cos(s0.lat * Math.PI / 180);
       map.dragging.disable();
-      const move = (m) => { s0.ox = ox + (m.latlng.lng - a.lng) * kc; s0.oy = oy + (m.latlng.lat - a.lat) * k; site.setLatLngs(geo.poly.map(toLL)); };
-      const end = () => { map.off('mousemove', move); map.dragging.enable(); io.set(s0); webDraw(); };
+      let moved = false; const p0 = ev.containerPoint;
+      const move = (m) => { if (!moved && p0 && m.containerPoint && p0.distanceTo(m.containerPoint) < 4) return; moved = true; s0.ox = ox + (m.latlng.lng - a.lng) * kc; s0.oy = oy + (m.latlng.lat - a.lat) * k; site.setLatLngs(geo.poly.map(toLL)); };
+      // 끌지 않고 누르기만 했으면 그 자리의 필지를 고른다
+      const end = () => { map.off('mousemove', move); map.dragging.enable(); if (!moved) { pickAt(a); return; } io.set(s0); webDraw(); };
       map.on('mousemove', move); map.once('mouseup', end);
       if (ev.originalEvent) ev.originalEvent.preventDefault();
     });
@@ -310,7 +313,7 @@
     map = L.map(box, { center: s && isFinite(s.lat) ? [s.lat, s.lng] : [DEF.lat, DEF.lng], zoom: Math.round(s && isFinite(s.lat) ? s.zoom || 18 : 12), zoomSnap: 1, zoomDelta: 1, wheelPxPerZoomLevel: 90, scrollWheelZoom: true });
     // 칸의 크기가 바뀌면(쪽 넘김·창 크기) 지도를 다시 맞춘다
     if (root.ResizeObserver) { let rt = 0; new root.ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { if (map && box.offsetWidth) map.invalidateSize(); }, 80); }).observe(box); }
-    map.on('click', (e) => pickAt(e.latlng));
+    map.on('click', (e) => { const t = e.originalEvent && e.originalEvent.target; if (t && t.closest && t.closest('.map-site')) return; pickAt(e.latlng); });
     box.classList.add('is-pick');
     $('mapPickOk').addEventListener('click', pickUse); $('mapPickNo').addEventListener('click', pickClear);
     L.control.scale({ imperial: false }).addTo(map);
