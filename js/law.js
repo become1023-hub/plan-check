@@ -179,7 +179,7 @@
         let status = 'info', why = '면적 200㎡ 이상인 대지에는 조례가 정한 기준대로 조경을 해야 합니다.';
         if (pct) why += ' ' + src + '에 따라 대지면적의 ' + pct + '% 이상' + (need ? '(약 ' + n0(need) + '㎡)' : '') + '이 필요합니다.'; else why += ' 비율은 지자체 건축 조례로 정합니다(예: 서울은 연면적 2,000㎡ 이상이면 대지면적의 15%).';
         if (need && plan) { status = plan >= need ? 'ok' : 'bad'; why += ' 계획한 조경면적은 ' + n0(plan) + '㎡입니다.'; }
-        add({ id: 'land', grp: 'site', title: '대지의 조경', status, value: pct ? '대지면적의 ' + pct + '% 이상' + (need ? ' · ' + n0(need) + '㎡' : '') : '조례로 정함', why, fix: status === 'bad' ? '조경면적을 ' + n0(need) + '㎡ 이상 확보하세요. 옥상 조경도 일부 인정됩니다.' : '', law: law.concat(src && src.indexOf('서울') >= 0 ? [src] : []) });
+        add({ id: 'land', grp: 'site', auto: { need, pct }, title: '대지의 조경', status, value: pct ? '대지면적의 ' + pct + '% 이상' + (need ? ' · ' + n0(need) + '㎡' : '') : '조례로 정함', why, fix: status === 'bad' ? '조경면적을 ' + n0(need) + '㎡ 이상 확보하세요. 옥상 조경도 일부 인정됩니다.' : '', law: law.concat(src && src.indexOf('서울') >= 0 ? [src] : []) });
       }
     }
     // 공개공지
@@ -212,7 +212,7 @@
         if (rv) law.push(RG.po + '(시행 ' + RG.pe + ')');
         let status = 'info', why = U.n.replace(/\(.*\)/, '') + (rv ? '은 ' + RG.po + '에 따라' : U.park === 300 ? '은 그 밖의 건축물로 보아' : '은') + ' 시설면적 ' + per + '㎡당 1대를 둡니다' + (rv && rv !== U.park ? '(법령 기준은 ' + U.park + '㎡당 1대)' : '') + '. ' + (bRoomAll > 0 ? '지상 연면적 ' + n0(gfa) + '㎡에 지하층 거실 ' + n0(bRoomAll) + '㎡를 더한 ' + n0(pArea) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층의 나머지는 주차장·기계실로 보고 뺐습니다).' : '지상 연면적 ' + n0(gfa) + '㎡ 기준으로 ' + n0(need) + '대입니다(지하층은 주차장·기계실로 보고 뺐습니다).') + (RG && RG.pn && (RG.pn[rk] || RG.pn['*']) ? ' ' + [RG.pn[rk], RG.pn['*']].filter(Boolean).join(' ') : '') + (rv ? (RG.pm[rk] ? ' 조례 표의 이 칸에는 지역 구분이나 예외에 따른 값이 함께 적혀 있어 첫 값을 썼습니다. 조례 원문을 확인하세요.' : '') + ' 주차장 설치제한 지역, 기계식 주차, 장애인 전용 구획 같은 세부 규정은 조례 본문을 따릅니다.' : RG && RG.pk ? ' ' + RG.po + '에서 이 용도의 값을 찾지 못해 법령 기준으로 계산했습니다.' : RG ? ' 이 지역 주차장 조례의 설치기준 표는 읽지 못해 법령 기준으로 계산했습니다. 조례가 더 많이 요구할 수 있습니다.' : ' 지자체 조례가 이 기준을 강화하거나 완화할 수 있고, 서울처럼 더 많이 요구하는 곳이 많습니다. 지역 조례를 고르면 그 지역 기준으로 계산합니다.');
         if (plan) { status = plan >= need ? 'ok' : 'bad'; why += ' 계획한 주차 대수는 ' + n0(plan) + '대입니다.'; }
-        add({ id: 'park', grp: 'site', title: '부설주차장', status, value: (rv ? '조례 기준 ' : '법령 기준 ') + n0(need) + '대', why, fix: status === 'bad' ? '주차 대수를 ' + n0(need) + '대 이상으로 늘리세요. 1대에 약 30~35㎡(통로 포함)가 듭니다.' : '', law, calc: [{ k: '주차 대수', f: '시설면적 ÷ ' + per + '㎡ (0.5 이상 올림)', v: n0(pArea) + ' ÷ ' + per + ' = ' + n0(need) + '대', ref: rv ? RG.po : '주차장법 시행령 별표 1' }] });
+        add({ id: 'park', grp: 'site', auto: { need, per }, title: '부설주차장', status, value: (rv ? '조례 기준 ' : '법령 기준 ') + n0(need) + '대', why, fix: status === 'bad' ? '주차 대수를 ' + n0(need) + '대 이상으로 늘리세요. 1대에 약 30~35㎡(통로 포함)가 듭니다.' : '', law, calc: [{ k: '주차 대수', f: '시설면적 ÷ ' + per + '㎡ (0.5 이상 올림)', v: n0(pArea) + ' ÷ ' + per + ' = ' + n0(need) + '대', ref: rv ? RG.po : '주차장법 시행령 별표 1' }] });
       }
     }
 
@@ -250,7 +250,7 @@
       else if (!stIn) why += ' 모델에서 계단으로 분류된 요소를 찾지 못했습니다. 계획한 직통계단 수를 넣으면 판정합니다.';
       if (st) { status = need2 && st < 2 ? 'bad' : e > limT ? 'warn' : 'ok'; if (status === 'bad') fix = '직통계단을 2개소 이상으로 늘리세요.'; else if (status === 'warn') fix = '계단을 ' + Math.ceil((f.L || 0) / (2 * Math.sqrt(Math.max(1, limT * limT - Math.pow((f.W || 0) / 2, 2))))) + '개 이상으로 늘리거나 평면 가운데로 옮겨 보행거리를 줄이세요.'; }
       if (tr) { if (tr > limT) { status = 'bad'; fix = '보행거리를 ' + limT + ' m 이하로 줄여야 합니다.'; } why += ' 넣은 최대 보행거리는 ' + r1(tr) + ' m입니다.'; }
-      add({ id: 'stairs', grp: 'egress', title: '직통계단 수와 보행거리', status, value: (need2 ? '2개소 이상' : '1개소 이상') + ' · 보행거리 ' + limT + ' m 이하', why, fix, law: [BE + ' 제34조①②'] });
+      add({ id: 'stairs', grp: 'egress', auto: { need: need2 ? 2 : 1, limT, e }, title: '직통계단 수와 보행거리', status, value: (need2 ? '2개소 이상' : '1개소 이상') + ' · 보행거리 ' + limT + ' m 이하', why, fix, law: [BE + ' 제34조①②'] });
       // 지하층을 거실로 쓸 때
       if (nb > 0 && bUse !== 'park') {
         const req = [], laws = [];

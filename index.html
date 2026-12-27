@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko" data-build="6b1ffc9286">
+<html lang="ko" data-build="99c6a016d4">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -30,8 +30,8 @@ html,body{height:100%;margin:0}
 body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-webkit-font-smoothing:antialiased}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
-<link rel="stylesheet" href="css/app.css?v=6b1ffc9286">
-<link rel="stylesheet" href="css/mono.css?v=6b1ffc9286">
+<link rel="stylesheet" href="css/app.css?v=99c6a016d4">
+<link rel="stylesheet" href="css/mono.css?v=99c6a016d4">
 </head>
 <body>
 <section class="gate" id="gate" aria-label="시작" data-pg="intro">
@@ -65,6 +65,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <div class="gx-frames">
           <button type="button" class="gx-frame" id="gateModel" data-cad="모델 파일 고르기"><i class="gx-fill" aria-hidden="true"></i><small>01 · 모델</small><b id="gateModelT">3DM · SKP · RVT · DWG · IFC</b><span id="gateModelSt">파일 고르기 · 끌어다 놓기 · 여러 개</span></button>
           <button type="button" class="gx-frame" id="gatePdf" data-cad="도면 파일 고르기"><i class="gx-fill" aria-hidden="true"></i><small>02 · 도면 · 선택</small><b id="gatePdfT">PDF · DWG 평면도</b><span id="gatePdfSt">파일 고르기 · 끌어다 놓기 · 여러 개</span></button>
+          <button type="button" class="gx-frame gx-frame-gen" id="gateGen" data-gate-go="site" data-cad="모델 없이 — 대지와 용도로 설계안 만들기" hidden><small>모델이 없다면</small><b>대지 · 용도로<br>설계안 만들기</b><span>지도에서 필지 고르기 → 안 비교 <i aria-hidden="true">→</i></span></button>
         </div>
       </div>
       <div class="gx-under">
@@ -72,6 +73,21 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <div class="gx-files" id="gateFiles" hidden></div>
         <div id="gateError" class="gx-err"></div>
         <input type="file" id="gateModelIn" hidden multiple accept=".3dm,.skp,.ifc,.rvt,.dwg,.dxf"><input type="file" id="gatePdfIn" hidden multiple accept=".pdf,.dwg,.dxf">
+      </div>
+    </div>
+
+    <div class="gate-pg" id="gateSite" hidden>
+      <div class="gx-site">
+        <div class="gx-site-map" id="gateMapHold"></div>
+        <div class="gx-site-side">
+          <p class="gx-k">모델 없이 시작</p>
+          <h1 class="gx-t gx-t-s">대지 · 용도</h1>
+          <label class="gx-field" for="gateUse">용도<select id="gateUse"></select></label>
+          <dl class="gx-read" id="gateSiteRead"></dl>
+          <div class="gx-act"><span class="gx-btn"><button type="button" class="gx-go" id="gateDesign" aria-disabled="true" data-cad="필지를 먼저 고르세요">설계안 만들기 <span aria-hidden="true">→</span></button></span></div>
+          <p class="gx-fine" id="gateGenNote">대지 조건과 용도에 맞는 건물을 시공이 쉬운 꼴로 잡아 안을 견줍니다 · 최대 규모형 · 공사비 최소형 · 공기 최단형</p>
+          <div id="gateGenErr" class="gx-err"></div>
+        </div>
       </div>
     </div>
 
@@ -137,6 +153,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
       </nav>
 
       <div class="tab" id="tab-plan">
+        <div id="genOut"></div>
         <div class="drop" id="dropZone">
           <div>
             <h2>모델 · 도면 올리기</h2>
@@ -355,29 +372,30 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
-<script src="js/config.js?v=6b1ffc9286"></script>
-<script src="js/data.js?v=6b1ffc9286"></script>
-<script src="js/lawdata.js?v=6b1ffc9286"></script>
-<script src="js/orddata.js?v=6b1ffc9286"></script>
-<script src="js/wxdata.js?v=6b1ffc9286"></script>
-<script src="js/methods.js?v=6b1ffc9286"></script>
-<script src="js/lawx.js?v=6b1ffc9286"></script>
-<script src="js/law.js?v=6b1ffc9286"></script>
-<script src="js/site.js?v=6b1ffc9286"></script>
-<script src="js/model.js?v=6b1ffc9286"></script>
-<script src="js/mech.js?v=6b1ffc9286"></script>
-<script src="js/analysis.js?v=6b1ffc9286"></script>
-<script src="js/ifc.js?v=6b1ffc9286"></script>
-<script src="js/dwg.js?v=6b1ffc9286"></script>
-<script src="js/loaders.js?v=6b1ffc9286"></script>
-<script src="js/sim.js?v=6b1ffc9286"></script>
-<script src="js/viewer.js?v=6b1ffc9286"></script>
-<script src="js/charts.js?v=6b1ffc9286"></script>
-<script src="js/sitemap.js?v=6b1ffc9286"></script>
-<script src="js/pdfplan.js?v=6b1ffc9286"></script>
-<script src="js/dwgplan.js?v=6b1ffc9286"></script>
-<script src="js/cadcur.js?v=6b1ffc9286"></script>
-<script src="js/ui.js?v=6b1ffc9286"></script>
+<script src="js/config.js?v=99c6a016d4"></script>
+<script src="js/data.js?v=99c6a016d4"></script>
+<script src="js/lawdata.js?v=99c6a016d4"></script>
+<script src="js/orddata.js?v=99c6a016d4"></script>
+<script src="js/wxdata.js?v=99c6a016d4"></script>
+<script src="js/methods.js?v=99c6a016d4"></script>
+<script src="js/lawx.js?v=99c6a016d4"></script>
+<script src="js/law.js?v=99c6a016d4"></script>
+<script src="js/site.js?v=99c6a016d4"></script>
+<script src="js/model.js?v=99c6a016d4"></script>
+<script src="js/mech.js?v=99c6a016d4"></script>
+<script src="js/analysis.js?v=99c6a016d4"></script>
+<script src="js/gen.js?v=99c6a016d4"></script>
+<script src="js/ifc.js?v=99c6a016d4"></script>
+<script src="js/dwg.js?v=99c6a016d4"></script>
+<script src="js/loaders.js?v=99c6a016d4"></script>
+<script src="js/sim.js?v=99c6a016d4"></script>
+<script src="js/viewer.js?v=99c6a016d4"></script>
+<script src="js/charts.js?v=99c6a016d4"></script>
+<script src="js/sitemap.js?v=99c6a016d4"></script>
+<script src="js/pdfplan.js?v=99c6a016d4"></script>
+<script src="js/dwgplan.js?v=99c6a016d4"></script>
+<script src="js/cadcur.js?v=99c6a016d4"></script>
+<script src="js/ui.js?v=99c6a016d4"></script>
 <div id="report" aria-label="검토 보고서"></div>
 <div class="curtain" id="curtain" aria-hidden="true"><b id="curNo"></b><span id="curName"></span></div>
 <dialog id="dwgView" class="dwg-view" aria-label="도면 크게 보기"><form method="dialog"><button class="btn btn-ghost dwg-close" aria-label="닫기">닫기</button></form><p id="dwgViewCap"></p><img id="dwgViewImg" alt=""></dialog>

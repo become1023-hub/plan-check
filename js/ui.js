@@ -1,6 +1,7 @@
 /* ui.js — 화면 조립과 상호작용. 상태는 S(조건)와 model(올린 모델) 두 가지뿐이다. */
 (function () {
   'use strict';
+  const GN = window.BimGen;
   const D = BimData, M = BimModel, A = BimAnalysis, L = BimLoaders, V = BimViewer, C = BimCharts, LD = BimLawData, LW = BimLaw, ST = BimSite, SM = BimSiteMap, OD = window.BimOrdData;
   const $ = (id) => document.getElementById(id);
   const esc = C.esc, won = C.won;
@@ -225,6 +226,8 @@
     if (V.ok()) V.select(null);
     closePick();
     const prevLaw = S.law;
+    if (!opts.keepPlace && S.law && S.law.map && S.law.map.place) { delete S.law.map.place; } // 만든 안의 자리는 그 안에만 쓴다
+    if (!m.gen) gen = null;
     if (m.defaults && (opts.applyDefaults || !hadSaved)) Object.assign(S, m.defaults, { law: prevLaw });
     // 예시 계획안의 대지 조건은 지어낸 값이므로 표시해 두고, 다른 모델을 열면 비운다.
     if (m.sample && m.defaults && m.defaults.law && (opts.applyDefaults || !hadSaved || !hadLaw)) S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS, m.defaults.law, { demo: true });
@@ -283,7 +286,7 @@
     $('tbSys').textContent = sys.short;
     { const pk = facts.pent && facts.nAbove - facts.pent.floors >= 1 ? facts.pent.floors : 0; $('tbSize').textContent = (facts.nBelow ? 'B' + facts.nBelow + ' / ' : '') + (facts.nAbove - pk) + 'F' + (pk ? ' + 옥탑' : '') + ' · ' + f1(facts.H - (pk ? Math.min(12, facts.pent.h) : 0)) + ' m'; }
     $('tbGfa').textContent = int(facts.gfaA + facts.gfaB) + ' ㎡';
-    $('tbFile').innerHTML = model.sample ? '<span class="tag">예시</span> 가상의 계획안' : esc(model.format) + ' · ' + int(model.objects.length) + '개 요소';
+    $('tbFile').innerHTML = model.sample ? '<span class="tag">예시</span> 가상의 계획안' : model.gen ? '<span class="tag">설계 제안</span> ' + int(model.objects.length) + '개 요소' : esc(model.format) + ' · ' + int(model.objects.length) + '개 요소';
   }
   function renderVerdicts() {
     const v = res.verdict, co = res.co, sc = res.sc;
@@ -986,6 +989,7 @@
       riskBasis();
   }
   function renderAll() {
+    renderGen();
     renderHeader();
     renderVerdicts();
     renderPlanDynamic();
@@ -1049,23 +1053,25 @@
   function gateShow(which) { // 'intro' | 'load' | null(닫기)
     const g = $('gate'); if (!g) return;
     g.hidden = !which; document.body.classList.toggle('is-gate', !!which);
-    $('gateIntro').hidden = which !== 'intro'; $('gateLoad').hidden = which !== 'load';
-    const pg = which === 'intro' ? $('gateIntro') : which === 'load' ? $('gateLoad') : null;
+    $('gateIntro').hidden = which !== 'intro'; $('gateLoad').hidden = which !== 'load'; $('gateSite').hidden = which !== 'site';
+    mapToGate(which === 'site');
+    const pg = which === 'intro' ? $('gateIntro') : which === 'load' ? $('gateLoad') : which === 'site' ? $('gateSite') : null;
     if (pg) { pg.classList.remove('is-enter', 'is-leave'); void pg.offsetWidth; pg.classList.add('is-enter'); }
     if (which) {
       g.dataset.pg = which; g.scrollTop = 0;
-      g.querySelectorAll('[data-gate-go]').forEach((b) => { if (b.getAttribute('data-gate-go') === which) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
-      $('gateSheet').textContent = which === 'intro' ? 'A-000' : 'A-001';
+      g.querySelectorAll('.gx-steps [data-gate-go]').forEach((b) => { if (b.getAttribute('data-gate-go') === (which === 'site' ? 'load' : which)) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+      $('gateSheet').textContent = which === 'intro' ? 'A-000' : which === 'site' ? 'A-002' : 'A-001';
     }
     g.classList.toggle('is-first', !!which && gateFirst);
     if (CAD) {
-      CAD.attach(g); CAD.show(!!which);
+      CAD.attach(g); CAD.show(!!which && which !== 'site'); // 지도 위에서는 캐드 커서를 끈다(지도를 끌고 눌러야 하므로)
       // 처음 들어왔을 때는 십자선이 원점에서 제목 옆으로 와서 선다
       if (which === 'intro' && gateFirst) setTimeout(() => { const t = pg.querySelector('.gx-t'); if (!t || g.hidden || g.dataset.pg !== 'intro') return; const r = t.getBoundingClientRect(); CAD.park(Math.round(r.right + 54), Math.round(r.top - 64)); }, 500);
       else if (which) setTimeout(() => CAD.refresh(), 60);
     }
     if (which) gateFirst = false;
     gateSync(); gateSay('');
+    if (which === 'site') gateSiteSync();
   }
   // 두 쪽 사이는 막을 내리지 않고, 선 위의 것들이 가라앉았다가 새로 솟는다
   function gateGo(which) {
@@ -1074,10 +1080,86 @@
     if (cur === which) return;
     const calm = !cur || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     if (calm) { gateShow(which); return; }
-    const pg = cur === 'intro' ? $('gateIntro') : $('gateLoad');
+    const pg = cur === 'intro' ? $('gateIntro') : cur === 'site' ? $('gateSite') : $('gateLoad');
     gateMoving = true; pg.classList.remove('is-enter'); pg.classList.add('is-leave');
     setTimeout(() => { gateMoving = false; gateShow(which); }, 330);
   }
+  // ───────── 모델 없이 시작: 대지와 용도만으로 설계안 만들기 ─────────
+  let gen = null, genBusy = false, mapHome = null;
+  // 대지 위치 지도 카드를 시작 화면으로 잠깐 옮겨 쓴다(같은 지도 하나를 두 곳에서)
+  function mapToGate(on) {
+    const card = $('mapCard'), hold = $('gateMapHold'); if (!card || !hold) return;
+    if (on) { if (card.parentNode !== hold) { if (!mapHome) { mapHome = document.createComment('map'); card.before(mapHome); } hold.appendChild(card); } SM.show(); }
+    else if (mapHome && card.parentNode === hold) { mapHome.after(card); if (tab === 'site') SM.show(); }
+  }
+  function gateSiteSync() {
+    const box = $('gateSiteRead'), btn = $('gateDesign'); if (!box || !btn) return;
+    const L = S.law || {}, m = L.map, pc = m && m.parcel, Z = LD.ZONES.find((z) => z.id === L.zone), lu = m && m.lu, ed = L.edges && L.edges.list;
+    const rows = [];
+    if (pc) {
+      rows.push(['대지', (pc.addr || '고른 필지') + ' · ' + int(pc.area) + '㎡' + (pc.jimok ? ' · 지목 ' + pc.jimok : '')]);
+      rows.push(['용도지역', Z && (srcOf().zone || lu) ? Z.name + (L.zone2 ? ' 외' : '') : landBusy ? '읽는 중…' : Z ? Z.name + ' (확인 필요)' : '읽지 못함 — 대지 분석에서 고를 수 있습니다']);
+      if (ed) { const n = Object.keys(ed).filter((k) => ed[k].t === 'road').length, ws = Object.keys(ed).filter((k) => ed[k].t === 'road' && +ed[k].w > 0).map((k) => +ed[k].w); rows.push(['접한 도로', n ? '도로에 접한 변 ' + n + '개' + (ws.length ? ' · 너비 ' + f1(Math.min.apply(null, ws)) + (Math.max.apply(null, ws) - Math.min.apply(null, ws) > 0.05 ? '~' + f1(Math.max.apply(null, ws)) : '') + ' m' : '') : '찾지 못함']); }
+      else rows.push(['접한 도로', aroundBusy ? '읽는 중…' : '–']);
+      if (lu && lu.use) { const fl = lu.use.filter((u) => u.k !== 3 && LU_FLAG.some((x) => x[0].test(u.n))).map((u) => u.n); rows.push(['지역·지구', fl.length ? fl.slice(0, 4).join(' · ') : '판정에 쓰는 지구 없음']); }
+    } else rows.push(['대지', '아직 고르지 않음']);
+    box.textContent = '';
+    for (const r of rows) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = r[0]; dd.textContent = r[1]; box.append(dt, dd); }
+    const reading = !!pc && (landBusy || aroundBusy), ready = !!pc && !genBusy && !reading;
+    btn.setAttribute('aria-disabled', String(!ready)); btn.setAttribute('data-cad', !pc ? '필지를 먼저 고르세요' : reading ? '대지 조건을 읽는 중입니다' : '이 대지와 용도로 설계안 만들기');
+    gateSay('');
+  }
+  async function gateDesign() {
+    if (genBusy || !GN) return;
+    const pc = S.law && S.law.map && S.law.map.parcel; if (!pc) { gateSay('필지를 먼저 고르세요'); return; }
+    if (landBusy || aroundBusy) { gateSay('대지 조건을 읽는 중입니다 — 잠시 뒤에 다시 눌러 주세요'); return; }
+    S.use = $('gateUse').value || S.use;
+    genBusy = true; $('gateGenErr').textContent = ''; gateSiteSync();
+    let r = null;
+    try { r = await GN.design(S, (i, n, t) => gateSay('설계안을 만드는 중 · ' + t + ' · ' + i + ' / ' + n)); } catch (e) { r = { ok: false, why: '설계안을 만들다가 멈췄습니다. ' + (e && e.message ? e.message : '') }; if (window.console) console.warn('gen', e); }
+    genBusy = false;
+    if (!r || !r.ok) { $('gateGenErr').textContent = (r && r.why) || '설계안을 만들지 못했습니다.'; gateSiteSync(); return; }
+    gen = r; gen.cur = r.pick;
+    useAlt(r.pick, true);
+  }
+  // 만든 안 가운데 하나를 계획안으로 쓴다
+  function useAlt(key, fromGate) {
+    const a = gen && gen.alts.find((x) => x.key === key); if (!a) return;
+    gen.cur = key;
+    S.law.map = Object.assign({}, S.law.map, { place: a.place, bx: 0, by: 0 });
+    S.law.north = ''; delete manOf().north; S.law.park = ''; S.law.land = ''; S.law.stairs = '';
+    dwg = null;
+    setModel(a.model, { applyDefaults: true, keepPlace: true });
+    save();
+    const land = () => { gateShow(null); tabShown = ''; showTab('plan', true); $('panel').scrollTop = 0; if (V.ok()) V.fit(); };
+    if (fromGate) curtainRun('01', '계획안', full(), land); else if (V.ok()) V.fit();
+  }
+  // 계획안 챕터 맨 앞: 만든 안들의 비교와 근거
+  function renderGen() {
+    const box = $('genOut'); if (!box) return;
+    if (!model || !model.gen || !gen) { if (box.innerHTML) box.innerHTML = ''; return; }
+    const B = gen.base, cur = gen.alts.find((x) => x.key === gen.cur) || gen.alts[0], pc = S.law.map && S.law.map.parcel;
+    const eok = (v) => won(v);
+    const card = (a) => { const k = a.kpi; return '<button type="button" class="gen-alt' + (a.key === gen.cur ? ' is-cur' : '') + '" data-gen-alt="' + esc(a.key) + '" aria-pressed="' + (a.key === gen.cur) + '"><small>' + esc(a.name) + (a.key === gen.pick ? ' <i>권함</i>' : '') + '</small><b>지상 ' + k.floors + '층' + (k.nb ? ' · 지하 ' + k.nb + '층' : '') + '</b><span>연면적 ' + int(k.gfa) + '㎡ · 용적률 ' + f1(k.far) + '%</span><span>공사비 ' + eok(k.cost) + ' · ' + int(k.costM2) + '만원/㎡</span><span>공기 ' + f1(k.months) + '개월 · 큰 위험 ' + k.riskHigh + '건</span></button>'; };
+    const best = (f, lo) => { const v = gen.alts.map(f); return lo ? Math.min.apply(null, v) : Math.max.apply(null, v); };
+    const cmp = [['지상 연면적', (k) => int(k.gfaA) + '㎡', (k) => k.gfaA, false], ['층수', (k) => '지상 ' + k.floors + (k.nb ? ' · 지하 ' + k.nb : ''), null], ['높이', (k) => f1(k.H) + ' m', null], ['건폐율 / 용적률', (k) => f1(k.bcr) + '% / ' + f1(k.far) + '%', null], ['공사비', (k) => eok(k.cost), null], ['㎡당 공사비', (k) => int(k.costM2) + '만원', (k) => k.costM2, true], ['공사 기간', (k) => f1(k.months) + '개월', (k) => k.months, true], ['큰 위험', (k) => k.riskHigh + '건', (k) => k.riskHigh, true], ['주차', (k) => int(k.cars) + '대(지상 ' + int(k.carsGround) + ' · 지하 ' + int(k.carsUnder) + ')', null], ['구조', (k) => esc((D.SYSTEMS.find((x) => x.id === k.sys) || {}).short || k.sys), null]];
+    const tbl = '<div class="tblwrap"><table class="tbl tbl-kv gen-cmp"><thead><tr><th></th>' + gen.alts.map((a) => '<th class="num' + (a.key === gen.cur ? ' is-cur' : '') + '">' + esc(a.name) + '</th>').join('') + '</tr></thead><tbody>' +
+      cmp.map((r) => { const bv = r[2] ? best((a) => r[2](a.kpi), r[3]) : null; return '<tr><th scope="row">' + r[0] + '</th>' + gen.alts.map((a) => '<td class="num' + (a.key === gen.cur ? ' is-cur' : '') + '">' + (r[2] && Math.abs(r[2](a.kpi) - bv) < 1e-6 && gen.alts.length > 1 ? '<b>' + r[1](a.kpi) + '</b>' : r[1](a.kpi)) + '</td>').join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+    const prog = '<div class="tblwrap"><table class="tbl tbl-kv"><thead><tr><th>층</th><th>용도</th><th class="num">바닥면적</th><th class="num">층고</th></tr></thead><tbody>' + cur.program.slice().reverse().map((q) => '<tr><th scope="row">' + esc(q.name) + '</th><td>' + esc(q.use) + '</td><td class="num">' + int(q.area) + '㎡</td><td class="num">' + f1(q.fh) + ' m</td></tr>').join('') + '</tbody></table></div>';
+    const scan = '<div class="tblwrap"><table class="tbl tbl-kv"><thead><tr><th>견준 안</th><th class="num">지상 연면적</th><th class="num">㎡당 공사비</th><th class="num">공사 기간</th></tr></thead><tbody>' + B.scan.map((q) => '<tr><th scope="row">지상 ' + q.floors + '층' + (q.nb ? ' · 지하 ' + q.nb + '층' : '') + '</th><td class="num">' + int(q.gfa) + '㎡</td><td class="num">' + int(q.costM2) + '만원</td><td class="num">' + f1(q.months) + '개월</td></tr>').join('') + '</tbody></table></div>';
+    box.innerHTML = '<h3 class="sec">설계 제안</h3><div class="card gen">' +
+      '<p class="cap-lead">' + esc(pc && pc.addr ? pc.addr : '고른 대지') + '(' + int(B.area) + '㎡ · ' + esc(B.zone) + ' · 건폐율 ' + B.bcr + '% · 용적률 ' + B.far + '%)에 <b>' + esc(B.use.replace(/\s*\(.*\)/, '')) + '</b>을 시공이 쉬운 꼴로 잡은 안입니다. 안을 누르면 그 안으로 바뀝니다.</p>' +
+      (B.permit && B.permit.status === 'bad' ? '<p class="note"><b>이 용도지역에서는 이 용도를 지을 수 없는 것으로 나옵니다</b> · ' + esc(B.permit.value || '') + '. 02 대지 분석의 용도지역 쪽을 확인하세요.</p>' : '') +
+      '<div class="gen-alts">' + gen.alts.map(card).join('') + '</div>' + tbl +
+      '<h4>' + esc(cur.name) + ' — 이렇게 잡았습니다</h4><ul class="gen-why">' + cur.why.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' +
+      '<h4>층별 용도와 면적</h4>' + prog +
+      '<details class="fold"><summary>견준 안, 권하는 기준, 가정</summary><div class="fold-body">' + scan +
+      '<p class="cap">권하는 안은 지상 연면적(클수록), ㎡당 공사비(낮을수록), 공사 기간(짧을수록), 큰 위험의 수(적을수록)를 가장 좋은 안에 견준 비율로 바꿔 같은 무게로 더한 값이 가장 큰 안입니다. 무엇을 더 중요하게 볼지에 따라 다른 안이 맞을 수 있습니다.</p>' +
+      '<p class="cap">가정: 층고 ' + f1(B.fh) + ' m와 기둥 간격 ' + f1(B.span) + ' m는 이 용도의 대표값입니다(간격은 자리에 맞춰 25% 안에서 조정). 평면은 네모, 건물은 필지의 주된 변에 나란히 놓습니다. 4층 이상은 두 방향 모두 두 칸 이상, 높이는 평면 짧은 변의 4배까지만 잡았습니다. 주차는 ' + (B.per ? '시설면적 ' + B.per + '㎡당 1대' : B.home ? '세대당 1대' : '300㎡당 1대') + '로 세고, 조경을 뺀 남는 땅의 60%에 대당 25㎡로 먼저 놓은 뒤 모자라는 만큼 지하(대당 35㎡, 최대 4개 층)에 둡니다. 지하층은 지상 평면보다 사방 1 m 넓게 잡았습니다. 실 배치(평면)는 하지 않았습니다.</p>' +
+      '<p class="cap">띄울 거리·일조·높이·건폐율·용적률은 02 대지 분석과 같은 계산으로 따졌습니다. 가로구역별 최고높이나 지구단위계획 지침처럼 값이 자료에 없는 제한은 반영되지 않았으니, 대지 분석의 "확인" 항목을 함께 보세요.</p></div></details>' +
+      '<p class="gen-act"><button type="button" class="btn" data-gen-redo="1">용도를 바꿔 다시 만들기</button></p></div>';
+  }
+
   function gateRun() {
     if (!model || model.sample || !facts) { gateSay('모델을 먼저 넣어 주세요'); return; }
     curtainRun('01', '계획안', full(), () => { gateShow(null); tabShown = ''; showTab('plan', true); $('panel').scrollTop = 0; if (V.ok()) V.fit(); });
@@ -1086,6 +1168,7 @@
   function gatePrompt() {
     const g = $('gate'); if (!g || g.hidden) return '';
     if (g.dataset.pg === 'intro') return '시작 · Enter';
+    if (g.dataset.pg === 'site') { const pc = S.law && S.law.map && S.law.map.parcel; return genBusy ? '설계안을 만드는 중' : !pc ? '지도에서 필지 지정 — 주소로 찾아가 가운데 점을 맞추고 "이 필지를 대지로"' : '용도를 고르고 설계안 만들기 · Enter'; }
     const ok = !!(model && !model.sample && facts);
     return !ok ? '모델 파일 지정 — 고르기 또는 끌어다 놓기' : !dwg ? '도면 추가(선택) 또는 시뮬레이션 시작 · Enter' : '시뮬레이션 시작 · Enter';
   }
@@ -1822,23 +1905,23 @@
       if (!landApply(info, parts, p)) return;
       const lu = S.law.map.lu, inn = lu.use.filter((u) => u.k !== 3);
       box.textContent = '필지 번호로 토지이용계획(국토교통부, 브이월드 제공)을 읽어 대지 조건에 채웠습니다: 지정 ' + inn.length + '건' + (lu.ch ? ' · 토지특성 ' + [lu.ch.hg, lu.ch.frm, lu.ch.road].filter(Boolean).join('·') : '') + (lu.own && lu.own.kinds.length ? ' · 소유 ' + lu.own.kinds.join('·') : '') + '. 읽은 지정은 "지역·지구" 쪽에 모두 적었습니다.' + (lu.fail ? ' (' + lu.fail + '개 자료는 응답을 받지 못했습니다.)' : '');
-      autoOrd(S.law.map); syncLaw(); save(); recompute('none');
+      autoOrd(S.law.map); syncLaw(); save(); recompute('none'); gateSiteSync();
     };
     SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); }, picked: zoneRead, land: landRead,
       // 지도에서 필지를 고르면 그 경계와 면적을 대지로 쓴다(풀면 모델에서 읽기로 돌아간다)
-      parcel: (p) => { aroundBusy = !!p; aroundNote = null; if (S.law.map) { delete S.law.map.around; delete S.law.map.lu; } for (const k of ['zone', 'zone2', 'zone2Area', 'dup', 'dzFire', 'dzAlt', 'dzView', 'dzPrevent', 'dzProtect', 'dzRestrict', 'dzGb', 'dzHeritage', 'dzAir', 'dzStreet', 'dzEdu', 'northRes', 'pub']) delete srcOf()[k]; if (!p) S.law.dzStreet = false; S.law.siteMode = p ? 'map' : 'auto'; if (p) S.law.siteArea = String(Math.round(p.area)); S.law.demo = false; S.law.edges = null; syncForms(); syncLaw(); save(); recompute('none'); },
+      parcel: (p) => { aroundBusy = !!p; aroundNote = null; if (S.law.map) { delete S.law.map.around; delete S.law.map.lu; } for (const k of ['zone', 'zone2', 'zone2Area', 'dup', 'dzFire', 'dzAlt', 'dzView', 'dzPrevent', 'dzProtect', 'dzRestrict', 'dzGb', 'dzHeritage', 'dzAir', 'dzStreet', 'dzEdu', 'northRes', 'pub']) delete srcOf()[k]; if (!p) S.law.dzStreet = false; S.law.siteMode = p ? 'map' : 'auto'; if (p) S.law.siteArea = String(Math.round(p.area)); S.law.demo = false; S.law.edges = null; syncForms(); syncLaw(); save(); recompute('none'); gateSiteSync(); },
       // 필지 둘레에서 읽은 도로·인접 대지·공지를 변마다 적어 넣는다(변 번호는 필지 꼭짓점 순서 그대로)
       around: (p, list) => {
         aroundBusy = false;
         const pc = S.law.map && S.law.map.parcel, ring = pc && pc.ring; if (!ring || pc.pnu !== p.pnu) return;
-        if (!list) { aroundNote = { failed: true }; renderMapAuto(); return; }
+        if (!list) { aroundNote = { failed: true }; renderMapAuto(); gateSiteSync(); return; }
         let a2 = 0; for (let i = 0; i < ring.length; i++) { const u = ring[i], v = ring[(i + 1) % ring.length]; a2 += u[0] * v[1] - v[0] * u[1]; }
         const out = {}; let unsure = 0, roads = 0, open = 0; const jm = {};
         Object.keys(list).forEach((k) => { const q = list[k]; out[k] = { t: q.t, w: q.w || '' }; if (q.unsure) unsure++; if (q.t === 'road') roads++; if (q.t === 'open') { open++; if (q.jimok) jm[q.jimok] = 1; } });
         S.law.edges = { sig: ring.length + '|' + Math.round(Math.abs(a2) / 2) + '|map', list: out };
         aroundNote = { unsure, roads, open, jimok: Object.keys(jm).join('·').slice(0, 20) };
         S.law.map.around = aroundNote; // 다시 열어도 무엇을 읽어 채웠는지 알 수 있게
-        save(); recompute('none');
+        save(); recompute('none'); gateSiteSync();
         // 정북 쪽 인접 대지의 용도지역(일조 높이 제한을 적용할지 가르는 값)
         SM.northZone(p, list).then((nz) => {
           const pc2 = S.law.map && S.law.map.parcel; if (!nz || !pc2 || pc2.pnu !== p.pnu) return;
@@ -1958,8 +2041,16 @@
     initTheme();
     $('btnReport').addEventListener('click', openReport);
     $('gateStart').addEventListener('click', () => gateGo('load'));
+    // 모델 없이 시작(홈페이지에서만: 필지를 지도에서 골라야 한다)
+    if (GN && window.BIM_CONFIG && window.BIM_CONFIG.map === 'vworld' && window.BIM_CONFIG.vworldKey) {
+      $('gateGen').hidden = false;
+      $('gateUse').innerHTML = D.USE_GROUPS.map((g) => '<optgroup label="' + esc(g.name) + '">' + D.USES.filter((u) => u.grp === g.id).map((u) => '<option value="' + u.id + '"' + (u.id === S.use ? ' selected' : '') + '>' + esc(u.name) + (u.asm ? ' · 가정값' : '') + '</option>').join('') + '</optgroup>').join('');
+      $('gateUse').addEventListener('change', () => { S.use = $('gateUse').value; save(); });
+      $('gateDesign').addEventListener('click', gateDesign);
+      $('genOut').addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('[data-gen-alt]'); if (a) { const k = a.getAttribute('data-gen-alt'); if (gen && k !== gen.cur) useAlt(k, false); return; } if (e.target.closest && e.target.closest('[data-gen-redo]')) { $('gateUse').value = S.use; gateShow('site'); } });
+    }
     $('gate').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-gate-go]'); if (!b) return; const k = b.getAttribute('data-gate-go'); if (k === 'sim') gateRun(); else gateGo(k); });
-    document.addEventListener('keydown', (e) => { const g = $('gate'); if (e.key !== 'Enter' || !g || g.hidden || e.isComposing || e.repeat) return; const t = e.target; if (t && t.closest && t.closest('button,a,input,select,textarea,dialog')) return; e.preventDefault(); if (g.dataset.pg === 'intro') gateGo('load'); else gateRun(); });
+    document.addEventListener('keydown', (e) => { const g = $('gate'); if (e.key !== 'Enter' || !g || g.hidden || e.isComposing || e.repeat) return; const t = e.target; if (t && t.closest && t.closest('button,a,input,select,textarea,dialog')) return; e.preventDefault(); if (g.dataset.pg === 'intro') gateGo('load'); else if (g.dataset.pg === 'site') gateDesign(); else gateRun(); });
     { const d = new Date(), z = (n) => String(n).padStart(2, '0'); $('gateDate').textContent = d.getFullYear() + '.' + z(d.getMonth() + 1) + '.' + z(d.getDate()); }
     $('gateModel').addEventListener('click', () => $('gateModelIn').click());
     $('gatePdf').addEventListener('click', () => $('gatePdfIn').click());

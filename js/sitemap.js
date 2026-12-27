@@ -309,6 +309,7 @@
   function modeOf() {
     const s = st();
     if (s && s.parcel && geo && geo.ok && geo.src === 'map') return 'parcel';
+    if (s && s.parcel && s.parcel.ring && !(geo && geo.ok)) return 'held'; // 필지는 골랐지만 놓을 건물이 아직 없다
     if (s && s.placed && isFinite(s.lat) && geo && geo.ok && geo.src !== 'map') return 'model';
     return 'pick';
   }
@@ -318,6 +319,14 @@
     const mode = modeOf();
     $('mapLeaf').classList.toggle('is-pick', mode === 'pick');
     if (mode === 'pick') { webTools(); aimSoon(); return; } // 고르는 동안에는 지도를 가리는 그림을 올리지 않는다
+    if (mode === 'held') {
+      pickClear();
+      const s = st(), kc = 111320 * Math.cos(s.lat * Math.PI / 180), ll = s.parcel.ring.map((p) => [s.lat + p[1] / 111320, s.lng + p[0] / kc]);
+      shapes = L.layerGroup();
+      L.polygon(ll, { color: '#ffffff', weight: 6, opacity: 0.9, fill: false, interactive: false }).addTo(shapes);
+      L.polygon(ll, { color: '#c8402a', weight: 2.5, fillColor: '#c8402a', fillOpacity: 0.07, interactive: false }).addTo(shapes);
+      shapes.addTo(map); webTools(); return;
+    }
     pickClear();
     const byMap = mode === 'parcel';
     shapes = L.layerGroup();
@@ -372,10 +381,11 @@
     $('mapStyleBtn').textContent = s && s.style === 'sat' ? '일반 지도' : '위성 사진';
     const here = q('[data-map="here"]'), un = q('[data-map="unpick"]'), mv = q('.grp-move'), lab = q('.lab');
     if (here) here.hidden = !(geo && geo.ok && geo.src !== 'map') || mode === 'model';
-    if (un) un.hidden = mode !== 'parcel';
-    if (mv) mv.hidden = mode === 'pick';
+    if (un) un.hidden = mode !== 'parcel' && mode !== 'held';
+    if (mv) mv.hidden = mode === 'pick' || mode === 'held';
     if (lab) lab.textContent = mode === 'parcel' ? '건물 옮기기' : '대지 옮기기';
     $('mapCap').textContent = mode === 'parcel' ? (s.name ? s.name + ' · ' : '') + '굵은 테두리가 고른 필지, 옅은 면이 건물, 붉은 선이 도로에 접한 변입니다. 건물을 끌거나 화살표로 옮겨 필지 안의 자리를 맞출 수 있습니다.'
+      : mode === 'held' ? (s.name ? s.name + ' · ' : '') + '붉은 테두리가 고른 필지입니다. 다른 필지로 바꾸려면 "필지 다시 고르기"를 누르세요.'
       : mode === 'model' ? (s.name ? s.name + ' · ' : '') + '굵은 테두리가 모델에 그려 온 대지 경계, 옅은 면이 건물입니다. 대지를 끌거나 화살표로 옮겨 지적도의 필지에 맞추세요.'
         : map && map.getZoom() < 16 ? '주소로 찾아가거나 지도를 확대하세요. 가까이 가면 가운데 점 아래의 필지를 읽습니다.'
           : '가운데 점 아래의 필지를 읽습니다. 지도를 끌거나 눌러 대지 위에 점을 맞춘 뒤 "이 필지를 대지로"를 누르면, 경계·면적·용도지역·접한 도로를 읽어 대지 분석까지 이어집니다.';
@@ -574,6 +584,7 @@
       parcel: { pnu: p.pnu, addr: p.addr, jibun: p.jibun, jimok: p.jimok, jiga: p.jiga, area: Math.round(p.area * 10) / 10, ring: p.ring } }));
     pickClear();
     if (io.parcel) io.parcel(p);            // 경계와 면적을 대지로
+    webDraw();                              // 건물이 아직 없어도 고른 필지를 바로 그린다
     if (io.land) setTimeout(() => io.land(p), 0); else if (io.picked) setTimeout(io.picked, 0); // 토지이용계획·토지특성(필지 번호로), 안 되면 한 점의 용도지역·지구
     // 둘레의 도로와 인접 대지
     msg('필지 둘레의 도로와 인접 대지를 읽는 중입니다.');

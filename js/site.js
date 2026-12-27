@@ -416,9 +416,11 @@
     const pc = L.siteMode === 'map' && L.map && L.map.parcel && L.map.parcel.ring && L.map.parcel.ring.length >= 3 ? L.map.parcel : null;
     const northSet = L.north !== '' && L.north != null && isFinite(parseFloat(L.north));
     // 지도에서 고른 필지는 정북이 위다. 정북 방향을 넣지 않았고 파일에도 없으면 건물을 필지의 방향에 맞춰 놓는다(넣으면 그 값이 먼저)
-    const fit = pc ? placeIn(plan.all, pc.ring, northSet ? parseFloat(L.north) : f.northModel ? f.northModel : null) : null;
+    // 설계안을 만들 때 정한 자리(L.map.place: 필지 좌표의 건물 가운데와 방향)가 있으면 찾지 않고 그대로 놓는다
+    const plc = pc && L.map.place && isFinite(+L.map.place.deg) && isFinite(+L.map.place.x) && isFinite(+L.map.place.y) && !northSet ? L.map.place : null;
+    const fit = pc ? (plc ? { deg: +plc.deg, spot: [+plc.x, +plc.y], score: 0, mid: false, free: false, placed: true } : placeIn(plan.all, pc.ring, northSet ? parseFloat(L.north) : f.northModel ? f.northModel : null)) : null;
     const thAuto = fit && fit.free ? fit.deg : null;
-    const th = (northSet ? parseFloat(L.north) : thAuto != null ? thAuto : (f.northModel || 0)) * Math.PI / 180;
+    const th = (northSet ? parseFloat(L.north) : plc ? +plc.deg : thAuto != null ? thAuto : (f.northModel || 0)) * Math.PI / 180;
     const ct = Math.cos(th), st = Math.sin(th);
     const T = (p) => [p[0] * ct - p[1] * st, p[0] * st + p[1] * ct];
     const inv = (p) => { const e = p[0] * ct + p[1] * st, n = -p[0] * st + p[1] * ct; return [e, -n]; }; // → 모델 (x, z)
@@ -564,7 +566,7 @@
       cells++;
     }
     const lineP = offsetPoly(poly, E.map((e) => e.widen)), buildP = offsetPoly(poly, E.map((e) => e.req));
-    return { ok: true, src, th, thAuto, spotMid: fit ? fit.mid : null, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, so, sbRoad, sbLot,
+    return { ok: true, src, th, thAuto, spotMid: fit ? fit.mid : null, placed: !!(fit && fit.placed), poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, so, sbRoad, sbLot,
       grid: { x0, y0, cs, nx, ny, h: gh }, buildArea: cells * cs * cs, lineP, buildP, inv, raw: raw || null, sunReq };
   }
 
