@@ -30,7 +30,7 @@
   const DEFAULTS = {
     use: 'office', system: 'rcframe', envelope: 'metal', grade: 'std', site: 'city', soil: 'normal',
     adjacent: false, water: false, start: '2027-03',
-    rFix: 6, rMon: 0.3, rOH: 11, rCont: 7, rEsc: 4, adj: 0, vat: false, fee: false, region: 'none',
+    rFix: 6, rMon: 0.26, rOH: 11, rCont: 7, rEsc: 4, adj: 0, vat: false, fee: false, region: 'none',
     catMap: {}, ov: {}, methods: {}, law: Object.assign({}, LW.DEFAULTS, ST.DEFAULTS)
   };
 
@@ -352,8 +352,8 @@
   //     작업일수 = 수량 ÷ 하루 작업량, 또는 층당 일수 같은 실적값 (제11조)
   const DAY = 30.44;
   // 층당 골조 작업일수 [빠른 경우, 표준, 늦은 경우]. 벽식·무량판·라멘은 문헌, 나머지는 가정
-  const CYC = { rcwall: [6, 8, 10], rcframe: [8, 10, 13], flat: [5, 7, 9], hybrid: [4.5, 6, 8], src: [9, 11, 14], steel: [5, 6.5, 8.5], pc: [3.5, 4.5, 6], modular: [2, 3, 4], truss: [8, 10.5, 14], timber: [4.5, 6, 8] };
-  const CYC_SRC = { rcwall: '문헌', flat: '문헌', rcframe: '문헌+가정' };
+  const CYC = { rcwall: [6, 8, 10], rcframe: [9, 11, 14], flat: [5, 7, 9], hybrid: [4.5, 6, 8], src: [9, 11, 14], steel: [5, 6.5, 8.5], pc: [3.5, 4.5, 6], modular: [2, 3, 4], truss: [8, 10.5, 14], timber: [4.5, 6, 8] };
+  const CYC_SRC = { rcwall: '가이드라인·문헌', flat: '문헌', rcframe: '가이드라인+가정' };
   // 위 층당 일수가 전제하는 거푸집의 배율(벽식·무량판은 알루미늄폼, 라멘·SRC·코어는 재래식)
   const FORM_BASE = { rcwall: 1.0, flat: 1.0, rcframe: 1.25, src: 1.25, hybrid: 1.25 };
   function parseYM(ym) {
@@ -376,11 +376,17 @@
   function benchDays(f, s, co) {
     const C = co.build / 10000, A = (f.gfaA + f.gfaB) / 100;
     if (!(C > 1) || !(A > 1)) return null;
-    const y = -68.550 + 18.192 * f.nBelow + 12.079 * f.nAbove - 5.25 * Math.log(A) + 167.632 * Math.log(C);
+    // 부록 5 시설물별 공사기간 산정공식. x = 총공사비(억원). 적용범위를 벗어나면 '기타 건축물' 식을 쓴다. 공연·전시시설 식은 공사비가 클수록 짧아지게 적혀 있어 쓰지 않았다
+    const TY = { school: ['학교', 0, 200, (x) => 129.06 * Math.pow(x, 0.2557)], hospital: ['의료시설', 0, 200, (x) => -0.0385 * x * x + 8.9084 * x + 140.87], lab: ['대학·연구시설', 5, 300, (x) => 201.62 * Math.log(x) - 175.51],
+      gym: ['체육시설', 0, 300, (x) => 112.19 * Math.pow(x, 0.3719)], factory: ['공장·창고', 0, 200, (x) => -0.0271 * x * x + 6.9664 * x + 146.97], apt: ['공동주택', 10, Infinity, (x) => -21.674 + 7.953 * f.nAbove + 116.835 * Math.log(x)] };
+    const uid = s.use === 'logistics' || s.use === 'battery' || s.use === 'bio' || s.use === 'fab' ? 'factory' : s.use;
+    const ty = TY[uid] && C >= Math.max(1, TY[uid][1]) && C <= TY[uid][2] ? TY[uid] : null;
+    const y = ty ? ty[3](C) : -68.550 + 18.192 * f.nBelow + 12.079 * f.nAbove - 5.25 * Math.log(A) + 167.632 * Math.log(C);
+    const kind = ty ? ty[0] : '기타 건축물';
     const q = D.COSTREF.days, yr = Math.min(2025, Math.max(2015, parseYM(s.start).y));
     const pub = Math.exp(q.a + q.g * Math.log(f.gfaA + f.gfaB) + q.na * f.nAbove + q.nb * f.nBelow + q.y * (yr - 2020));
     const inRange = f.nAbove <= 15 && f.nBelow <= 3 && f.gfaA + f.gfaB <= 50000;
-    return y > 0 ? { days: y, months: y / DAY, real: y * 0.692 / DAY, pub: inRange ? pub / DAY : 0 } : null;
+    return y > 0 ? { days: y, months: y / DAY, real: y * 0.692 / DAY, pub: inRange ? pub / DAY : 0, kind } : null;
   }
 
   function schedule(f, s, d, o) {
@@ -419,7 +425,9 @@
 
     // 1 준비기간: 달력일. 비작업일을 따로 더하지 않는다
     const sv = P.survey ? P.survey.id : 'ts';
-    const prepDays = (small ? 30 : 45) + (s.site === 'urban' ? 15 : 0) + (big ? 15 : 0) + (sv === 'scan' ? 3 : sv === 'drone' && !small ? -2 : 0);
+    // 가이드라인: 공동주택 예시 45일, 택지 아닌 곳(지장물·현장 여건이 불확실) 60일, 1·2종 시설물이 아닌 작은 공사 30일(참조), 많아야 90일
+    const prepBase = small ? 30 : s.site === 'urban' ? 60 : 45;
+    const prepDays = Math.min(90, prepBase + (sv === 'scan' ? 3 : sv === 'drone' && !small ? -2 : 0));
     const prep = add('prep', '준비(가설·측량)', 0, prepDays);
     let t = prep.end;
 
@@ -427,19 +435,26 @@
     const wallO = P.wall ? P.wall.opt : null, fo = P.found.opt;
     // 탑다운을 골랐지만 지하연속벽이 아니면 버팀보로 계산한다
     const supO = !P.support ? null : P.support.id === 'topdown' && !d.topdown ? P.support.stage.opts.find((x) => x.id === 'strut') : P.support.opt;
-    const rigs = clamp(Math.round(f.perimB / 120), 1, 3), crews = clamp(Math.ceil(Math.max(f.fpB, 100) / 1500), 1, 3);
+    const rigs = clamp(Math.round(f.perimB / 120), 1, 3), crews = clamp(Math.ceil(Math.max(f.fpB, 100) / 3000), 1, 3);
     const pileRigs = clamp(Math.ceil(d.baseArea / 1500), 1, 4);
-    const pileWork = d.foundType !== 'pile' ? 0 : fo.id === 'improve' ? d.baseArea / (fo.perDay * pileRigs) + 5 : (d.piles / (fo.capF || 1)) / (fo.perDay * pileRigs) + 4;
-    const padWork = (d.foundType === 'spread' ? 12 : 18 * (d.matT > 1.5 ? 1.25 : 1)) * areaF(d.baseArea);
-    const subWork = (i) => { const g = belowF[i]; return 18 * areaF(nB ? f.gfaB / nB : f.fpA) * (g && g.h > 5 ? 1.25 : 1); };
+    const pileWork = d.foundType !== 'pile' ? 0 : fo.id === 'improve' ? d.baseArea / (fo.perDay * pileRigs) + 5 : (d.piles / (fo.capF || 1)) / (fo.perDay * pileRigs) + (fo.id === 'phc' ? 17 : 4);   // PHC: 장비 조립 3 + 재하시험 2 + 두부 검측 1 + 지지력 시험 11일
+    // 직접기초 15일(40×20 m 한 번 타설), 지하 골조 벽+바닥 한 번 타설 18일(약 700㎡), 층고 4.5 m 이상이면 벽 1단 12일을 더한다(가이드라인 표준공정)
+    const padF = clamp(Math.pow(Math.max(d.baseArea, 50) / 800, 0.35), 1, 2.4);
+    const padWork = (d.foundType === 'spread' ? 12 : 15 * (d.matT > 1.5 ? 1.25 : 1)) * padF;
+    const subPours = clamp(Math.ceil((nB ? f.gfaB / nB : f.fpA) / 700), 1, 3);
+    const subWork = (i) => { const g = belowF[i]; return 18 * subPours + (g && g.h >= 4.5 ? 12 : 0); };
+    // 흙막이 벽: H형강 말뚝은 천공 27본/일(가이드라인), 나머지 공법은 ㎡/일 가정값. 장비 조립 3일
+    const wallWork = !wallO ? 0 : wallO.pile ? (f.perimB / wallO.pile.gap) / (wallO.pile.per * rigs) + 3 : wallO.rate > 0 ? d.retainArea / (wallO.rate * rigs) + 3 : 0;
     const excF = soil.f * (s.water ? 1.1 : 1);
     const floorTimes = [];
     let wall = null, earth, found, subStart, supStart, tdEnd = 0;
     if (nB > 0 && !d.topdown) {
-      if (wallO && wallO.rate > 0) { wall = add('wall', '흙막이 벽(' + shortName(wallO.n) + ')', t, adv(t, d.retainArea / (wallO.rate * rigs) + 3, 'earth', true)); t = wall.end; }
+      if (wallWork > 0) { wall = add('wall', '흙막이 벽(' + shortName(wallO.n) + ')', t, adv(t, wallWork, 'earth', true)); t = wall.end; }
       const vol = f.fpB * d.depth * (wallO && wallO.id === 'slope' ? 1.35 : 1);
       const tiers = supO && supO.tier ? Math.ceil(Math.max(0, d.depth - 2) / 3) : 0;
-      const ew = vol / (600 * crews) * excF * (supO ? supO.excF : 1) + tiers * (supO ? supO.tier : 0) + 5;
+      // 굴삭기 1.0㎥ 1대: 보통 514㎥/일, 흙막이 같은 지장물이 있으면 380㎥/일(가이드라인). 버팀 방식 배율은 자립식 대비 가정값. 검측 1일
+      const tight = !!wallO && wallO.id !== 'slope';
+      const ew = vol / ((tight ? 380 : 514) * crews) * excF * (supO ? supO.excF / 0.9 : 1) + tiers * (supO ? supO.tier : 0) + 1;
       earth = add('earth', tiers ? '터파기·버팀(' + shortName(supO.n) + ')' : '터파기', t, adv(t, ew, 'earth', true)); t = earth.end;
       found = add('found', '기초(' + shortName(fo.n) + ')', t, adv(t, pileWork + padWork, 'earth', true)); t = found.end;
       subStart = t;
@@ -458,7 +473,7 @@
       let td = slab1;
       const volF = f.fpB * d.depth / nB;
       for (let i = nB - 1; i >= 0; i--) {
-        const ex = adv(td, volF / (600 * crews) * excF * supO.excF, 'in');
+        const ex = adv(td, volF / (380 * crews) * excF * supO.excF / 0.9, 'in');
         const e = adv(ex, 13 * areaF(f.gfaB / nB), 'in');
         floorTimes.push({ i: belowF[i] ? belowF[i].i : -1, k: i - nB, start: ex, end: e }); td = e;
       }
@@ -478,6 +493,11 @@
     if (formO) { const rel = formO.cyc / (FORM_BASE[sys.id] || 1); formF = sys.wet && sys.id !== 'src' ? rel : 1 - 0.4 * (1 - rel); }
     const craneF = crO.id === 'mobile' && d.cranes ? 1.15 : crO.cyc;
     const base = (CYC[sys.id] || CYC.rcframe)[band];
+    // 가이드라인(공동주택 표준공정): 일반층 8일, 시스템 거푸집을 처음 짜는 맨 아래층(셋팅층) 19일, 필로티 14일 가산, 입면이 바뀌는 층 2일 가산. 층이 넓어도 작업조를 늘려 8일을 지키는 것으로 보아 작은 층을 더 빠르게 잡지 않는다
+    const areaFr = (a) => clamp(Math.pow(Math.max(a, 50) / 1200, 0.35), 1, 2.4);
+    const sysForm = !!formO && sys.wet && ['alform', 'table', 'acs', 'slip'].indexOf(formO.id) >= 0;
+    const pilo = !!(s.law && s.law.pilotis) || !!(f.pilotisAuto && f.pilotisAuto.open);
+    const stepped = (i) => { const p = aboveF[i - 1], g = aboveF[i]; return !!(p && g && p.area > 0 && Math.abs(g.area - p.area) / p.area > 0.1); };
     const steelLike = !sys.wet;
     const aAvg = nA ? f.gfaA / nA : f.fpA;
     const isCold = (M) => M.avg5 >= 15; // 하루 평균 5℃ 미만인 날이 보름 이상인 달
@@ -487,7 +507,10 @@
       const g = aboveF[i], h = g ? g.h : f.fhTyp;
       const hf = h <= 4.5 ? 1 : h <= 7 ? (steelLike ? 1.15 : 1.35) : (steelLike ? 1.4 : 1.8);
       const a = g && f.auto && f.auto.gfaA > 0 ? g.area * (f.gfaA / f.auto.gfaA) : aAvg;
-      let w = base * areaF(a) * hf * (1 + 0.5 * f.irr) * (i === 0 ? 1.4 : 1) * formF * craneF;
+      let w = base * areaFr(a) * hf * (1 + 0.5 * f.irr) * (i === 0 && !sysForm ? 1.4 : 1) * formF * craneF;
+      if (i === 0 && sysForm) w += 11;
+      if (i === 0 && pilo && sys.wet) w += 14;
+      if (i > 0 && sys.wet && stepped(i)) w += 2;
       if (sys.id === 'truss') w += 0.45 * f.maxSpan / Math.max(1, nA);
       const e = adv(t, w, 'frame', true, rate);
       floorTimes.push({ i: g ? g.i : -1, k: i, start: t, end: e }); t = e;
@@ -521,15 +544,19 @@
 
     // 5 마감·설비·조경
     const finO = P.fin.opt, finRel = finO.f / P.fin.opts.find((x) => x.id === P.fin.rec.id).f;
-    const tail = clamp(63 + 24 * Math.log2(1 + (f.gfaA + 0.4 * f.gfaB) / 3000) + 2.1 * nA, 63, 380) * use.finF * grade.t * finRel;
+    const aptFin = use.id === 'apt' || use.id === 'house' ? (nA >= 6 ? 168 : 94) : 0;
+    const tail = aptFin ? aptFin * grade.t * finRel : clamp(63 + 24 * Math.log2(1 + (f.gfaA + 0.4 * f.gfaB) / 3000) + 2.1 * nA, 63, 380) * use.finF * grade.t * finRel;
+    // 승강기 설치 적정공기(달력일, 가이드라인이 인용한 한국승강기공사협회 표). 30층 이상은 분속 240 m 이상 고속기로 보았다(가정)
+    const nFl = nA + nB, cars = Math.max(1, Math.ceil((f.gfaA + f.gfaB) / use.elevPer)) + (nA >= 30 ? 2 : 0), carK = cars <= 9 ? 0 : cars <= 19 ? 1 : 2;
+    const elevDays = nFl < 4 ? 0 : (nA >= 30 ? (nFl >= 40 ? [220, 240, 265] : [195, 220, 240]) : (nFl >= 20 ? [105, 125, 150] : [90, 120, 140]))[carK];
     const finStart = supStart + frameDur * 0.55;
-    const finEnd = Math.max(adv(Math.max(frame.end, tdEnd), tail, 'in', true) + envShift, adv(envEnd, 14, 'in'));
+    const finEnd = Math.max(adv(Math.max(frame.end, tdEnd), tail, 'in', true) + envShift, adv(envEnd, 14, 'in'), elevDays ? frame.end + 7 + elevDays + 10 : 0);
     const mepStart = (nB ? subStart : supStart) + frameDur * 0.3;
     const mepMid = finStart + (finEnd - finStart) * 0.35;
     const mepR = add('mep', '설비·전기 배관·배선', mepStart, Math.min(finEnd - 20, Math.max(mepMid + 20, frame.end + 20)));
     const mepE = add('mepE', '설비·전기 장비·기구', mepMid, finEnd - 5);
     add('fin', '내부 마감', finStart, finEnd);
-    if (nA + nB >= 4) { const es = frame.end + 7; add('elev', '승강기 설치', es, Math.min(finEnd - 10, adv(es, 28 + 2.2 * (nA + nB), 'in'))); }
+    if (elevDays) { const es = frame.end + 7; add('elev', '승강기 설치', es, es + elevDays); }
     const landWork = clamp(tail * 0.3, 22, 70);
     add('land', '조경·부대토목', finEnd - landWork / 0.6, finEnd);
 
@@ -557,7 +584,7 @@
     for (let day = (wall || earth).start; day < found.end; day += 5) { const m = monthOf(start, day).m; if (m === 7 || m === 8) rainEarth += 5; }
     const sc = {
       tasks, floorTimes, total, months: total / DAY, start, end: monthOf(start, total - 1), winterDays, winterAdd: tot.winter, rainEarth,
-      supStart, frameEnd: frame.end, envStart, envEnd, finStart, finEnd, parts, cal, coldLabel, band, prepDays, closeDays,
+      supStart, frameEnd: frame.end, envStart, envEnd, finStart, finEnd, parts, cal, coldLabel, band, prepDays, closeDays, prepBase, subPours, sysForm, pilo: pilo && sys.wet, aptFin, elevDays, cars, excRate: nB > 0 ? 380 : 0,
       perFloor: nA ? frameDur / nA : 0, cycBase: (CYC[sys.id] || CYC.rcframe).slice(), cycSrc: CYC_SRC[sys.id] || '가정',
       cyc: (CYC[sys.id] || CYC.rcframe).map((x) => x * formF * craneF),
       wx: { id: wx.id, name: wx.name, sido: wx.sido, how: wx.how, km: wx.km, snow: wx.snowName },
@@ -838,6 +865,8 @@
     const bd = build(f, s, d, sc);
     const co = cost(f, s, d, sc);
     sc.bench = benchDays(f, s, co);
+    // 가이드라인 제3장: 산식 값(Y)에 준비·정리기간을 더한 기간(B)과 견줘 ±20%를 벗어나면 다시 검토
+    if (sc.bench) { sc.bench.full = (sc.bench.days + sc.prepDays + sc.closeDays) / DAY; sc.bench.dev = sc.total / DAY / sc.bench.full - 1; }
     return { d, st, sc, bd, co };
   }
 
