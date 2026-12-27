@@ -26,6 +26,39 @@
   // ───────── 저장 ─────────
   function persistable() { const o = {}; for (const k of PERSIST) o[k] = S[k]; return o; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(persistable())); } catch (e) { /* 저장소 없음 */ } }
+  // 고친 분류는 파일 이름별로 이 브라우저에만 적어 둔다. 도면층 단위로 고친 것은 이름이 같은 파일에,
+  // 객체를 하나씩 고친 것은 크기와 객체 수까지 같은 파일(같은 파일을 다시 올린 경우)에만 다시 적용한다
+  const CKEY = 'plancheck.cats.v1', CMAX = 20, OMAX = 5000;
+  let restored = null;
+  function catStore() { try { const o = JSON.parse(localStorage.getItem(CKEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+  function saveCats() {
+    if (!model || model.sample || !model.name) return;
+    try {
+      const st = catStore(), nC = Object.keys(S.catMap).length, ids = Object.keys(S.objMap);
+      if (!nC && !ids.length) delete st[model.name];
+      else {
+        const om = {}; for (const k of ids.slice(0, OMAX)) om[k] = S.objMap[k];
+        st[model.name] = { bytes: model.bytes || 0, n: model.objects.length, catMap: S.catMap, objMap: om, t: Date.now() };
+      }
+      const names = Object.keys(st).sort((a, b) => (st[b].t || 0) - (st[a].t || 0));
+      for (const k of names.slice(CMAX)) delete st[k];
+      localStorage.setItem(CKEY, JSON.stringify(st));
+    } catch (e) { /* 저장소 없음·가득 참 */ }
+  }
+  function loadCats(m) {
+    restored = null;
+    if (!m || m.sample || !m.name) return;
+    const rec = catStore()[m.name];
+    if (!rec || typeof rec !== 'object') return;
+    const ok = (v) => typeof v === 'string' && D.CATS.some((c) => c.id === v);
+    const keys = new Set(m.objects.map((o) => M.layerKey(o)));
+    let nC = 0, nO = 0, lost = 0;
+    for (const k of Object.keys(rec.catMap || {})) { if (keys.has(k) && ok(rec.catMap[k])) { S.catMap[k] = rec.catMap[k]; nC++; } else lost++; }
+    const same = rec.bytes === (m.bytes || 0) && rec.n === m.objects.length;
+    if (same) for (const k of Object.keys(rec.objMap || {})) { const i = +k; if (Number.isInteger(i) && i >= 0 && i < m.objects.length && ok(rec.objMap[k])) { S.objMap[i] = rec.objMap[k]; nO++; } }
+    const skipped = same ? 0 : Object.keys(rec.objMap || {}).length;
+    if (nC || nO || skipped || lost) restored = { layers: nC, objs: nO, skipped, lost };
+  }
 
   // ───────── 양식 ─────────
   function fillSelect(id, list, val) {
@@ -84,6 +117,7 @@
     opts = opts || {};
     model = m;
     S.catMap = {}; S.objMap = {}; S.ov = {};
+    loadCats(m);
     if (V.ok()) V.select(null);
     closePick();
     const prevLaw = S.law;
@@ -182,6 +216,10 @@
     $('recogBox').innerHTML = '<p class="rc-sum"><span>객체 <b>' + int(rc.total) + '</b>개</span>' + part('type', '파일의 종류로') + part('name', '이름으로') + part('shape', '모양으로 추정') + part('none', '알 수 없음') + part('user', '직접 지정') + '</p>' +
       '<div class="rc-tools"><label><input type="checkbox" id="rcHi"' + (V.ok() && V.highlight() ? ' checked' : '') + (V.ok() ? '' : ' disabled') + '> 추정한 객체를 3D에서 강조</label>' +
       (nObj ? '<button type="button" class="btn btn-ghost" id="rcResetObj">하나씩 고친 ' + int(nObj) + '개 되돌리기</button>' : '') + '</div>' +
+      (restored ? '<div class="note" style="margin:0 0 10px"><ul><li>이 파일에서 지난번에 고친 분류를 다시 적용했습니다(' + [restored.layers ? '도면층 ' + int(restored.layers) + '개' : '', restored.objs ? '객체 ' + int(restored.objs) + '개' : ''].filter(Boolean).join(', ') + ').' +
+        (restored.skipped ? ' 파일 내용이 바뀌어, 하나씩 고쳤던 객체 ' + int(restored.skipped) + '개는 다시 적용하지 못했습니다.' : '') + (restored.lost ? ' 지금 파일에 없는 도면층 ' + int(restored.lost) + '개는 건너뛰었습니다.' : '') +
+        ' <button type="button" class="btn btn-ghost" id="rcResetAll" style="margin-left:6px">모두 되돌리기</button></li></ul></div>' : '') +
+      (model.sample ? '' : '<p class="hint" style="margin-top:0">고친 분류는 이 브라우저에 파일 이름별로 기억해 두고, 같은 파일을 다시 올리면 다시 적용합니다. 다른 곳으로 보내지 않습니다.</p>') +
       (rc.shape + rc.none > 0 ? '<p class="hint" style="margin-top:0">추정한 것과 알 수 없는 것이 ' + int(rc.shape + rc.none) + '개 있습니다. 강조를 켜고 3D에서 확인한 뒤, 틀린 것은 눌러서 바꾸세요. 도면층 이름에 기둥·보·슬래브·벽 같은 낱말을 넣어 다시 올리면 이름으로 알아봅니다.</p>' : '');
     const rows = layers.slice(0, 60).map((l, i) => {
       const cur = S.catMap[l.key] || 'auto';
@@ -222,6 +260,7 @@
       if (v === 'auto') delete S.catMap[key]; else S.catMap[key] = v;
       for (const x of model.objects) if (M.layerKey(x) === key) delete S.objMap[x.i];
     } else if (v === 'auto') delete S.objMap[o.i]; else S.objMap[o.i] = v;
+    saveCats();
     M.assignCats(model, S.catMap, S.objMap);
     recompute('view');
     renderLayers();
@@ -948,6 +987,7 @@
       const key = e.target.dataset.layer;
       if (key == null) return;
       if (e.target.value === 'auto') delete S.catMap[key]; else S.catMap[key] = e.target.value;
+      saveCats();
       M.assignCats(model, S.catMap, S.objMap);
       recompute('view');
       renderLayers();
@@ -955,8 +995,10 @@
     });
     $('recogBox').addEventListener('change', (e) => { if (e.target.id === 'rcHi' && V.ok()) { V.setHighlight(e.target.checked); renderLegend(); if (res) V.setTime(time, res.sc, facts); } });
     $('recogBox').addEventListener('click', (e) => {
-      if (e.target.id !== 'rcResetObj') return;
-      S.objMap = {};
+      if (e.target.id === 'rcResetAll') { S.catMap = {}; S.objMap = {}; restored = null; }
+      else if (e.target.id === 'rcResetObj') S.objMap = {};
+      else return;
+      saveCats();
       M.assignCats(model, S.catMap, S.objMap);
       recompute('view'); renderLayers();
       if (pickObj) showPick(pickObj);

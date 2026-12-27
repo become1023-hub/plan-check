@@ -423,7 +423,7 @@
     const tick = async (p, msg) => { if (onProgress) onProgress(p, msg); await new Promise((r) => setTimeout(r, 0)); };
     if (EXPORT_GUIDE[ext]) { const e = new Error('guide'); e.guide = EXPORT_GUIDE[ext]; e.ext = ext; throw e; }
     if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 받지 않습니다. Rhino(.3dm), SketchUp(.skp), Revit(.rvt), AutoCAD(.dwg) 파일이나 IFC(.ifc)를 올려 주세요.');
-    const model = { name: file.name, format: FORMATS[ext], ext, objects: [], storeys: null, warnings: [], materialHint: null, unitScale: 1, up: 'y', unitKnown: true };
+    const model = { name: file.name, bytes: file.size || 0, format: FORMATS[ext], ext, objects: [], storeys: null, warnings: [], materialHint: null, unitScale: 1, up: 'y', unitKnown: true };
     await tick(0.02, '파일 읽는 중');
     if (ext === 'ifc') {
       const text = await file.text();
