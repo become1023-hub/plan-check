@@ -121,13 +121,13 @@
     // 건물이 아닌 것: 주변·조경·사람·가구, 도면 요소
     ['exclude', new RegExp('(terrain|topo|context|surround|neighbo|entourage|tree|shrub|landscap|lawn|grass|vehicle|people|person|human|furni|casework|cabinet|appliance|annotation|dimension|centerline|hatch|underlay|floor\\s*plan|site\\s*plan|' +
       T('plants?(?!\\s*room)|planter|planting|cars?|dims?|text|grids?|axis|axes|anno|furn|plnt|cswk|road|street|sidewalk|image|jpe?g|png') +
-      '|지형|땅|지반면|지표면|등고선?|콘타|contour|흙막이|가시설|주변|인접\\s*(건물|대지)|수목|나무|식재|조경|잔디|차량|자동차|사람|인물|가구|집기|치수|문자|주석|그리드|축선|중심선|해치|도곽|배경|도로|보도|평면도|입면도|단면도|배치도|이미지)', 'i')],
+      '|지형|땅|지반면|지표면|등고선?|콘타|contour|흙막이|가시설|외부\\s*바닥|바닥\\s*포장|포장|paving|pavement|주변|인접\\s*(건물|대지)|수목|나무|식재|조경|잔디|차량|자동차|사람|인물|가구|집기|치수|문자|주석|그리드|축선|중심선|해치|도곽|배경|도로|보도|평면도|입면도|단면도|배치도|이미지)', 'i')],
     // 대지 경계: 건물 계산에서는 빼고 대지 분석에서 읽는다
     ['site', /((^|[^a-z])(site|lot|parcel)([^a-z]|$)|ifcsite|대지|부지|필지|지적)/i],
     // 구조가 아닌 마감·개구부·난간: '벽 단열', '바닥 마감', '계단 난간'처럼 구조 낱말과 함께 나와도 구조로 보지 않는다
     ['other', new RegExp('(railing|handrail|guardrail|balust|ceiling|flooring|finish|insulat|plaster|gypsum|membrane|waterproof|carpet|' +
       T('doors?|hral|clng|paint(ing|ed)?|tiles?') +
-      '|난간|핸드레일|천장|천정|도어|출입문|방화문|^문$|마감|단열|미장|석고|방수|도장|타일)', 'i')],
+      '|난간|핸드레일|천장|천정|도어|출입문|방화문|^문$|마감|단열|미장|석고|방수|도장|타일|장식|몰딩|철물|브라켓|브래킷|앵커|볼트|ornament|decor|molding|moulding|hardware|bracket|' + T('trim') + ')', 'i')],
     ['column', new RegExp('(column|pillar|' + T('cols?|posts?') + '|기둥)', 'i')],
     ['slab', /fram[\s_\-:]+deck/i],
     ['beam', new RegExp('(beam|girder|joist|truss|rafter|purlin|lintel|bracing|framing|' + T('braces?|fram|jois|brac') + '|거더|트러스|가새|브레이스|서까래|구조\\s*프레임|큰\\s*보|작은\\s*보|테두리\\s*보|(^|[\\s_\\-:/])보($|[\\s_\\-:/\\d]))', 'i')],
@@ -138,7 +138,7 @@
     ['env', new RegExp('(glass|glaz|curtain\\s*(wall|panel|system|grid)|curtainwall|window|mullion|fa[cç]ade|louver|louvre|panel|clad|' + T('skin|sash') + '|유리|창호|창문|창틀|^창$|커튼월|커튼\\s*패널|외장|외피|루버|패널|멀리언|새시|샤시|샷시)', 'i')],
     ['wall', /(wall|core|partition|벽|코어|칸막이|파티션)/i],
     // 설비·기기: 구조 낱말이 없을 때만('강관 기둥'은 기둥)
-    ['other', new RegExp('(' + T('ducts?|pipes?|piping|hvac|mep|plumbing|sprinklers?|eqpm|fixt|lite') + '|lighting|fixture|equipment|sanitary|덕트|배관|위생기구|조명기구|스프링클러)', 'i')],
+    ['other', new RegExp('(' + T('ducts?|pipes?|piping|hvac|mep|plumbing|sprinklers?|eqpm|fixt|lite|lifts?|ev') + '|lighting|fixture|equipment|sanitary|elevator|escalator|덕트|배관|위생기구|조명기구|스프링클러|엘베|엘리베이터|승강기|에스컬레이터)', 'i')],
     ['mass', /(mass|volume|매스|볼륨)/i]
   ];
   function hintCat(text) {
@@ -150,7 +150,8 @@
   // 알아본 방법: type(파일이 알려 준 종류) · name(도면층·객체 이름) · shape(모양으로 추정) · none(알 수 없음)
   function guess(o) {
     if (o.cat) return { cat: o.cat, by: 'type' };
-    const hint = hintCat(o.layer) || hintCat(o.name);
+    const full = hintCat(o.layer), leaf = o.layer && String(o.layer).indexOf('::') >= 0 ? hintCat(String(o.layer).split('::').pop()) : null;
+    const hint = (full === 'exclude' || full === 'site' ? full : leaf || full) || hintCat(o.name);
     if (hint) return { cat: hint, by: 'name' };
     const h = o.h, L = o.len, t = o.thk;
     let c = 'other';
@@ -285,11 +286,25 @@
 
   // 수평 판(슬래브·바닥 마감)들의 평면 투영을 격자에 칠해 겹침 없는 면적을 구한다
   function plateRaster(list, G, ext) {
+    const m = plateMask(list, G, ext), g = m.g, W = m.W, Hh = m.Hh, c = m.c;
+    let cells = 0, edges = 0, i0 = W, i1 = -1, j0 = Hh, j1 = -1;
+    for (let j = 0; j < Hh; j++) for (let k = 0; k < W; k++) {
+      if (!g[j * W + k]) continue;
+      cells++;
+      if (k < i0) i0 = k; if (k > i1) i1 = k; if (j < j0) j0 = j; if (j > j1) j1 = j;
+      if (k === 0 || !g[j * W + k - 1]) edges++; if (k === W - 1 || !g[j * W + k + 1]) edges++;
+      if (j === 0 || !g[(j - 1) * W + k]) edges++; if (j === Hh - 1 || !g[(j + 1) * W + k]) edges++;
+    }
+    if (!cells) return null;
+    return { area: cells * c * c, perim: edges * c * 0.97, r: { u0: ext.u0 + i0 * c, u1: ext.u0 + (i1 + 1) * c, v0: ext.v0 + j0 * c, v1: ext.v0 + (j1 + 1) * c } };
+  }
+  // 평면 격자에 판이 덮는 칸을 표시한다
+  function plateMask(list, G, ext, into) {
     const cg = Math.cos(G), sg = Math.sin(G);
     const span = Math.max(ext.u1 - ext.u0, ext.v1 - ext.v0, 1);
     const c = clamp(span / 420, 0.1, 0.6);
     const W = Math.ceil((ext.u1 - ext.u0) / c) + 2, Hh = Math.ceil((ext.v1 - ext.v0) / c) + 2;
-    const g = new Uint8Array(W * Hh);
+    const g = into && into.length === W * Hh ? into : new Uint8Array(W * Hh);
     for (const o of list) {
       const p = o.pos, n = o.tris * 9;
       for (let i = 0; i < n; i += 9) {
@@ -315,16 +330,64 @@
         }
       }
     }
-    let cells = 0, edges = 0, i0 = W, i1 = -1, j0 = Hh, j1 = -1;
-    for (let j = 0; j < Hh; j++) for (let k = 0; k < W; k++) {
-      if (!g[j * W + k]) continue;
-      cells++;
-      if (k < i0) i0 = k; if (k > i1) i1 = k; if (j < j0) j0 = j; if (j > j1) j1 = j;
-      if (k === 0 || !g[j * W + k - 1]) edges++; if (k === W - 1 || !g[j * W + k + 1]) edges++;
-      if (j === 0 || !g[(j - 1) * W + k]) edges++; if (j === Hh - 1 || !g[(j + 1) * W + k]) edges++;
+    return { g, W, Hh, c };
+  }
+
+  // 층 묶기: 높이가 다른 슬래브 묶음(levels)을 '층'으로 묶는다.
+  // 평면에서 겹쳐 쌓인 슬래브만 서로 다른 층으로 센다. 옆으로 나란히 놓여 높이만 다른 슬래브(스플릿 레벨, 동마다 다른 바닥 높이)는 같은 층이다.
+  // 위·아래 층 사이에 끼어 있고 둘보다 훨씬 좁은 판은 중층으로 보고 아래층에 붙인다(면적은 더하되 층수는 늘리지 않는다).
+  function stackLevels(levels, G, ext, note, covers) {
+    const HMIN = 2.2;
+    // 칸 표시와 함께 채워진 칸의 번호 목록을 만들어 두고, 겹침은 짧은 쪽 목록으로 센다
+    const L = levels.map((l) => { const m = plateMask(l.objs, G, ext), ix = []; for (let i = 0; i < m.g.length; i++) if (m.g[i]) ix.push(i); return { l, m, ix, a: ix.length * m.c * m.c, y: l.y, rank: -1, mezz: null }; });
+    const ovC = new Map();
+    const ov = (p, q) => { const key = p.y < q.y ? p.y + '|' + q.y : q.y + '|' + p.y; let v = ovC.get(key); if (v != null) return v; const S2 = p.ix.length <= q.ix.length ? p : q, B = (S2 === p ? q : p).m.g; let n = 0; for (let i = 0; i < S2.ix.length; i++) if (B[S2.ix[i]]) n++; v = n * p.m.c * p.m.c; ovC.set(key, v); return v; };
+    // 중층
+    if (typeof process !== 'undefined' && process.env && process.env.LVDBG) console.log('levels', L.map((q) => q.y.toFixed(2) + ':' + Math.round(q.a)).join(' '));
+    for (let i = 1; i < L.length - 1; i++) {
+      const m = L[i]; let lo = null, hi = null;
+      for (let j = i - 1; j >= 0; j--) if (ov(L[j], m) >= 0.5 * m.a) { lo = L[j]; break; }
+      for (let j = i + 1; j < L.length; j++) if (ov(L[j], m) >= 0.3 * m.a) { hi = L[j]; break; }
+      if (lo && hi && !lo.mezz && m.y - lo.y < 3.4 && hi.y - m.y < 3.4 && m.a <= 0.5 * Math.min(lo.a, hi.a) && ov(lo, hi) >= 0.3 * Math.min(lo.a, hi.a)) m.mezz = lo;
     }
-    if (!cells) return null;
-    return { area: cells * c * c, perim: edges * c * 0.97, r: { u0: ext.u0 + i0 * c, u1: ext.u0 + (i1 + 1) * c, v0: ext.v0 + j0 * c, v1: ext.v0 + (j1 + 1) * c } };
+    const S = L.filter((q) => !q.mezz);
+    // 위가 덮였는지: 그 판보다 1.5 m 이상 높은 곳에 덮개가 평면의 1/4도 없으면 낮은 부분의 지붕이나 테라스로 본다
+    // 덮개는 슬래브만이 아니라 그 위에 있는 모든 것의 수평 면(지붕 패널·유리 지붕·천장)으로 본다. 위에서부터 내려오며 한 번씩만 그려 넣는다
+    const ups = (covers || []).slice().sort((a2, b2) => b2.bb.y0 - a2.bb.y0), U = new Uint8Array(L.length ? L[0].m.g.length : 0);
+    let ui = 0;
+    for (const q of L.slice().sort((a2, b2) => b2.y - a2.y)) {
+      const add = []; while (ui < ups.length && ups[ui].bb.y0 >= q.y + 1.5) add.push(ups[ui++]);
+      if (add.length) plateMask(add, G, ext, U);
+      let hit = 0; for (let i = 0; i < q.ix.length; i++) if (U[q.ix[i]]) hit++;
+      q.cover = q.ix.length ? hit / q.ix.length : 0;
+    }
+    if (typeof process !== 'undefined' && process.env && process.env.LVDBG) console.log('cover', L.map((q) => q.y.toFixed(2) + ':' + q.cover.toFixed(2)).join(' '));
+    // 층 번호: 아래에 겹쳐 있는 슬래브보다 HMIN 이상 높으면 한 층 위
+    for (let i = 0; i < S.length; i++) {
+      const c = S[i]; let r = -1, any = false;
+      for (let j = 0; j < i; j++) { const a2 = S[j]; if (ov(a2, c) >= Math.max(2, 0.1 * Math.min(a2.a, c.a))) { any = true; r = Math.max(r, a2.rank + (c.y - a2.y >= HMIN ? 1 : 0)); } }
+      if (!any && i > 0) { let bd = Infinity; for (let j = 0; j < i; j++) { const d = Math.abs(S[j].y - c.y); if (d < bd) { bd = d; r = S[j].rank + (c.y - S[j].y >= HMIN && d === c.y - S[j].y && bd >= HMIN && j === i - 1 ? 0 : 0); } } }
+      c.rank = Math.max(0, r);
+    }
+    // 아래에 겹친 슬래브가 없는 판(다른 동의 바닥·튀어나온 판)은 높이가 가장 가까운 층에 붙였다. 층마다 가장 넓은 판의 높이를 그 층의 높이로 쓴다
+    const by = new Map();
+    for (const c of S) { if (!by.has(c.rank)) by.set(c.rank, []); by.get(c.rank).push(c); }
+    let out = [], split = 0;
+    for (const k of Array.from(by.keys()).sort((a2, b2) => a2 - b2)) {
+      const g = by.get(k), main = g.slice().sort((a2, b2) => b2.a - a2.a)[0];
+      // 위가 열린 판(낮은 부분의 지붕·테라스)은 바닥면적에서 뺀다. 그 층의 판이 모두 열려 있으면(맨 위 지붕) 그대로 둔다
+      const inn = g.filter((q) => q.cover >= 0.25), use = inn.length ? inn : g; if (inn.length) note.open = (note.open || 0) + (g.length - inn.length);
+      const objs = [].concat.apply([], use.map((q) => q.l.objs));
+      const r = g.reduce((r2, q) => ({ u0: Math.min(r2.u0, q.l.r.u0), u1: Math.max(r2.u1, q.l.r.u1), v0: Math.min(r2.v0, q.l.r.v0), v1: Math.max(r2.v1, q.l.r.v1) }), { u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity });
+      const ys = g.map((q) => q.y); if (Math.max.apply(null, ys) - Math.min.apply(null, ys) >= 0.6) split++;
+      const mz = L.filter((q) => q.mezz && g.indexOf(q.mezz) >= 0);
+      out.push({ y: main.y, top: main.l.top, area: g.reduce((n, q) => n + q.a, 0), objs, r, parts: g.map((q) => ({ y: q.y, a: q.a })), mezzA: mz.reduce((n, q) => n + q.a, 0), mezzN: mz.length, cover: main.a });
+    }
+    // 높이가 뒤집히거나 너무 붙은 층은 합친다
+    const fin = [];
+    for (const l of out) { const q = fin[fin.length - 1]; if (q && l.y - q.y < 1.5) { q.objs = q.objs.concat(l.objs); q.area = Math.max(q.area, l.area); q.mezzA += l.mezzA; q.mezzN += l.mezzN; q.r = { u0: Math.min(q.r.u0, l.r.u0), u1: Math.max(q.r.u1, l.r.u1), v0: Math.min(q.r.v0, l.r.v0), v1: Math.max(q.r.v1, l.r.v1) }; } else fin.push(l); }
+    note.split = split; note.mezz = L.filter((q) => q.mezz).length;
+    return fin;
   }
 
   // 모델에 그린 대지(면)에서 지표면 높이를 읽는다.
@@ -403,18 +466,19 @@
     lvNote.small = lvNote.raw - levels.length;
     levels.forEach((l) => { l.y = l.ys / l.area; });
     const rawLv = levels.slice(); // 묶기 전의 슬래브 높이 묶음(도면 레벨과 맞출 때 쓴다)
-    const merged = [];
-    for (const l of levels) {
-      const p = merged[merged.length - 1];
-      if (p && l.y - p.y < 2.0) {
-        if (l.area > p.area) p.y = l.y;
-        p.area = Math.max(p.area, l.area) + 0.5 * Math.min(p.area, l.area);
-        p.objs = p.objs.concat(l.objs);
-        p.r = { u0: Math.min(p.r.u0, l.r.u0), u1: Math.max(p.r.u1, l.r.u1), v0: Math.min(p.r.v0, l.r.v0), v1: Math.max(p.r.v1, l.r.v1) };
-      } else merged.push(l);
+    {
+      // 층 묶기는 형상과 분류에만 달려 있으므로(검토 조건과 무관) 한 번 계산한 결과를 모델에 적어 두고 다시 쓴다
+      const before = levels.length;
+      if (levels.length >= 2) {
+        const covers = objs.filter((o) => o.tris > 0 && o.proj >= 4 && (o.c === 'slab' || o.c === 'roof' || o.c === 'env' || o.c === 'other' || o.c === 'found' || o.c === 'stair'));
+        const key = levels.map((l) => l.y.toFixed(3) + ':' + l.objs.length + ':' + Math.round(l.area)).join('|') + '#' + covers.length + '#' + G.toFixed(5) + '#' + [ext.u0, ext.u1, ext.v0, ext.v1].map((v) => v.toFixed(2)).join(',');
+        let hit = model._stk && model._stk.key === key ? model._stk : null;
+        if (!hit) { const nt = {}; hit = model._stk = { key, fin: stackLevels(levels, G, ext, nt, covers), nt }; }
+        levels = hit.fin.map((l) => Object.assign({}, l, { objs: l.objs.slice(), r: Object.assign({}, l.r) }));
+        lvNote.split = hit.nt.split || 0; lvNote.mezz = hit.nt.mezz || 0; lvNote.open = hit.nt.open || 0;
+      }
+      lvNote.merged = before - levels.length;
     }
-    lvNote.merged = levels.length - merged.length;
-    levels = merged;
 
     // 도면(PDF)에서 읽은 층 레벨이 있으면 그 레벨로 층을 나눈다.
     // 도면 높이(±0 기준)와 모델 높이의 차이는 도면에 적힌 레벨 표기들이 모델의 슬래브 높이와 가장 많이 겹치는 값으로 맞춘다(직접 넣은 값이 있으면 그 값).
@@ -490,7 +554,7 @@
       if (l.virtual) continue;
       const list = l.objs.concat(finPlates.filter((o) => o.bb.y1 >= l.y - 0.1 && o.bb.y1 <= l.y + 0.4));
       const ra = plateRaster(list, G, ext);
-      if (ra) { l.area = ra.area; l.r = ra.r; }
+      if (ra) { l.area = ra.area + (l.mezzA || 0); l.r = ra.r; }
       // 외피 둘레는 외곽 상자 기준(직각으로 꺾인 평면은 상자 둘레와 같다)
       l.perim = 2 * ((l.r.u1 - l.r.u0) + (l.r.v1 - l.r.v0));
     }
@@ -505,11 +569,18 @@
         const l = levels[i];
         floors.push({ y0: l.y, y1: levels[i + 1].y, area: l.area, r: l.r, lv: i });
       }
+      // 맨 위 층의 바닥(= 옥상 슬래브)보다 그 위 지붕이 훨씬 좁으면, 지붕이 덮인 부분만 그 층의 바닥으로 본다(옥상에 선 계단탑·기계실)
+      if (lvNote.src !== 'dwg' && levels.length >= 3) {
+        const tl = levels[levels.length - 1], tf = floors[floors.length - 1], capR = plateRaster(tl.objs, G, ext);
+        if (tf && capR && capR.area <= 0.5 * tf.area) { tf.area = capR.area; tf.r = capR.r; tf.mtop = true; }
+      }
       const last = levels[levels.length - 1];
       const hasAbove = objs.some((o) => (o.c === 'column' || o.c === 'wall' || o.c === 'env' || o.c === 'mass') && o.bb.y0 < last.y + 1 && o.bb.y1 > last.y + 2.2);
       if (yMax - last.y >= 2.4 && hasAbove) {
         floors.push({ y0: last.y, y1: yMax, area: last.area, r: last.r, lv: levels.length - 1, dtop: !!last.droof });
         roofArea = last.area;
+        // 옥상 슬래브 위에 좁은 지붕만 있으면(계단탑·기계실) 그 지붕이 덮은 부분만 이 층의 바닥으로 본다
+        if (lvNote.src !== 'dwg' && !last.droof) { const caps = plates.filter((o) => o.bb.y1 > last.y + 1.5), cr = caps.length ? plateRaster(caps, G, ext) : null; if (cr && cr.area <= 0.5 * last.area) { const tf = floors[floors.length - 1]; tf.area = cr.area; tf.mtop = true; } }
         // 도면에서 옥상으로 읽은 레벨 위의 부분(옥탑): 지붕이 덮인 곳만 바닥면적으로 본다
         if (last.droof) { const caps = plates.filter((o) => o.bb.y1 > last.y + 1.5); const ra = caps.length ? plateRaster(caps, G, ext) : null; floors[floors.length - 1].area = ra ? ra.area : Math.min(last.area, 0.1 * maxA); floors[floors.length - 1].dtopArea = true; }
       } else {
@@ -792,7 +863,7 @@
     f.auto = auto;
     f.mode = mode; f.gl = gl; f.angle = G;
     // 층을 어떻게 알아봤는지: 화면에 그대로 보여 준다
-    f.lv = { src: mode === 'mass' ? 'mass' : lvNote.src, dwg: lvNote.dwg || null, plates: lvNote.plates, small: lvNote.small, merged: lvNote.merged, glSrc, glRef: glRef == null ? null : glRef - gl, glKind: glSrc === 'site' ? groundOf(model).kind : null, storeyDiff, hasStoreys: !!(model.storeys && model.storeys.length) };
+    f.lv = { src: mode === 'mass' ? 'mass' : lvNote.src, dwg: lvNote.dwg || null, plates: lvNote.plates, small: lvNote.small, merged: lvNote.merged, split: lvNote.split || 0, mezz: lvNote.mezz || 0, open: lvNote.open || 0, glSrc, glRef: glRef == null ? null : glRef - gl, glKind: glSrc === 'site' ? groundOf(model).kind : null, storeyDiff, hasStoreys: !!(model.storeys && model.storeys.length) };
     // 대지 분석용: 지상 층별 평면 윤곽, 모델에 그려 온 대지 경계, 정북 방향
     f.plan = ST.outlines(model, floors, gl); f.siteRaw = ST.siteFromModel(model); f.northModel = model.north || 0;
     f.W = Math.min(du, dv) * pScale; f.L = Math.max(du, dv) * pScale;
@@ -819,7 +890,7 @@
       if (k) f.pent = { floors: k, h: ph, area: pa * pScale * pScale, foot: foot * pScale * pScale, name: above[above.length - k].name };
     }
     // 도면에서 옥상 위로 읽은 부분이 건축면적의 1/8 이하이면 옥탑으로 본다(층수·높이에서 뺌)
-    { const tf = floors[floors.length - 1]; if (!f.pent && tf && tf.dtop && above.length >= 2 && tf.area <= auto.fpA / 8 + 0.5) f.pent = { floors: 1, h: tf.h, area: tf.area * pScale * pScale, foot: tf.area * pScale * pScale, name: tf.name, src: 'dwg' }; }
+    { const tf = floors[floors.length - 1]; if (!f.pent && tf && (tf.dtop || tf.mtop) && above.length >= 2 && tf.area <= auto.fpA / 8 + 0.5) f.pent = { floors: 1, h: tf.h, area: tf.area * pScale * pScale, foot: tf.area * pScale * pScale, name: tf.name, src: tf.dtop ? 'dwg' : 'model' }; }
     // 대지 지표면의 높낮이: 모델에 그린 대지(면)의 높이를 1층 바닥 기준으로 읽는다
     f.siteZ = null;
     { let z0 = Infinity, z1 = -Infinity, zs = 0, zn = 0;

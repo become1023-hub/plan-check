@@ -304,7 +304,7 @@
     const lv = facts.lv, out = [];
     if (!lv) return '';
     if (lv.src === 'slab') {
-      out.push('슬래브로 본 판 ' + int(lv.plates) + '장의 윗면 높이를 묶어 층을 나눴습니다.' + (lv.merged ? ' 높이 차이가 2 m 안쪽인 ' + int(lv.merged) + '곳은 한 층으로 합쳤습니다(중이층·단차 바닥).' : '') + (lv.small ? ' 가장 넓은 층의 8%보다 작은 판 ' + int(lv.small) + '곳은 층으로 보지 않았습니다(계단참·캐노피 등).' : ''));
+      out.push('슬래브로 본 판 ' + int(lv.plates) + '장으로 층을 나눴습니다. 평면에서 겹쳐 쌓인 판끼리만 다른 층으로 세고, 옆으로 나란히 놓여 높이만 다른 판은 같은 층으로 묶습니다.' + (lv.split ? ' 높이가 서로 다른 바닥이 한 층을 이루는 곳이 ' + int(lv.split) + '개 층에 있습니다(스플릿 레벨·동마다 다른 바닥 높이).' : '') + (lv.mezz ? ' 위아래 층 사이에 낀 좁은 판 ' + int(lv.mezz) + '곳은 중층으로 보고 아래층 면적에 더했습니다.' : '') + (lv.open ? ' 위에 덮개가 거의 없는 판 ' + int(lv.open) + '곳은 낮은 부분의 지붕·테라스로 보고 바닥면적에서 뺐습니다.' : '') + (lv.small ? ' 가장 넓은 층의 8%보다 작은 판 ' + int(lv.small) + '곳은 층으로 보지 않았습니다(계단참·캐노피·옥탑 지붕 등).' : ''));
     } else if (lv.src === 'beam') out.push('슬래브가 없어 보 윗면 높이를 묶어 층을 추정했습니다. 바닥판을 모델에 넣거나, 요소 분류에서 바닥판을 슬래브로 지정하면 슬래브 높이로 다시 나눕니다.');
     else out.push('슬래브로 볼 판이 2장 미만이라 층을 나누지 못했습니다. 층수를 직접 적거나, 요소 분류에서 바닥판을 슬래브로 지정하세요.');
     if (lv.src !== 'mass') {
@@ -955,18 +955,24 @@
   function gateSync() {
     if (!$('gateRun')) return;
     const ok = !!(model && !model.sample && facts);
+    const mNames = ok ? (modelParts.length ? modelParts.map((q) => q.name) : [model.name]) : [];
+    const dNames = dwg ? Array.from(new Set(dwg.pages.map((p) => p.file))) : [];
     if (!$('gateModel').classList.contains('is-busy')) {
       $('gateModel').classList.toggle('is-done', ok);
-      $('gateModelT').textContent = ok ? model.name : '3DM · SKP · RVT · DWG · IFC';
-      $('gateModelSt').textContent = ok ? '요소 ' + int(model.objects.length) + '개 · ' + $('tbSize').textContent + ' · ' + $('tbGfa').textContent : '파일 고르기 · 끌어다 놓기';
-      $('gateModel').setAttribute('data-cad', ok ? '다른 모델로 바꾸기' : '모델 파일 고르기');
+      $('gateModelT').textContent = ok ? (mNames.length > 1 ? '모델 파일 ' + mNames.length + '개' : model.name) : '3DM · SKP · RVT · DWG · IFC';
+      $('gateModelSt').textContent = ok ? '요소 ' + int(model.objects.length) + '개 · ' + $('tbSize').textContent + ' · ' + $('tbGfa').textContent : '파일 고르기 · 끌어다 놓기 · 여러 개';
+      $('gateModel').setAttribute('data-cad', ok ? '모델 파일 더 넣기' : '모델 파일 고르기');
     }
     if (!$('gatePdf').classList.contains('is-busy')) {
       $('gatePdf').classList.toggle('is-done', !!dwg);
-      $('gatePdfT').textContent = dwg ? 'PDF 도면 ' + dwg.pages.length + '장' : 'PDF 평면도';
-      $('gatePdfSt').textContent = dwg ? '층 ' + dwg.sum.floors.length + '개 · 실 ' + dwg.sum.rooms + '개' : '파일 고르기 · 끌어다 놓기 · 여러 장';
-      $('gatePdf').setAttribute('data-cad', dwg ? '도면 더 넣기' : '도면 PDF 고르기');
+      $('gatePdfT').textContent = dwg ? '도면 ' + dwg.pages.length + '장' + (dNames.length > 1 ? ' · 파일 ' + dNames.length + '개' : '') : 'PDF · DWG 평면도';
+      $('gatePdfSt').textContent = dwg ? '층 ' + dwg.sum.floors.length + '개 · 실 ' + dwg.sum.rooms + '개' : '파일 고르기 · 끌어다 놓기 · 여러 개';
+      $('gatePdf').setAttribute('data-cad', dwg ? '도면 더 넣기' : '도면 파일 고르기');
     }
+    // 넣은 파일 목록: 하나씩 뺄 수 있다
+    const chip = (kind, lab, nm) => '<span class="gx-chip"><i>' + lab + '</i><b>' + esc(nm) + '</b><button type="button" data-rm="' + kind + '" data-name="' + esc(nm) + '" aria-label="' + esc(nm) + ' 빼기" data-cad="이 파일 빼기">×</button></span>';
+    const box = $('gateFiles');
+    if (box) { const html = mNames.map((n) => chip('model', '모델', n)).join('') + dNames.map((n) => chip('draw', '도면', n)).join(''); if (box.innerHTML !== html) box.innerHTML = html; box.hidden = !html; }
     [$('gateRun'), $('gateStep2')].forEach((b) => { if (!b) return; b.setAttribute('aria-disabled', ok ? 'false' : 'true'); b.setAttribute('data-cad', ok ? '검토 시작 · 01 계획안부터' : '모델을 먼저 넣어 주세요'); });
   }
 
@@ -1353,40 +1359,73 @@
   }
 
   // ───────── 파일 열기 ─────────
-  async function openFile(file) {
-    if (!file) return;
-    const msg = $('vpMsg');
+  // 모델 파일 여러 개: 하나씩 읽어 두었다가(modelParts) 같은 원점 기준으로 합쳐 하나의 모델로 쓴다
+  let modelParts = [];
+  const isCad = (f) => /\.(dwg|dxf)$/i.test(f.name), isPdf = (f) => /\.pdf$/i.test(f.name);
+  function showLoadError(e, what) {
+    if (e && e.guide) $('loadError').innerHTML = '<div class="alert"><b>.' + esc(e.ext) + ' 파일은 아직 바로 읽지 못합니다.</b> ' + esc(e.guide.app) + ' 파일은 아래처럼 해 주세요.<ol>' + e.guide.steps.map((q) => '<li>' + esc(q) + '</li>').join('') + '</ol></div>';
+    else $('loadError').innerHTML = '<div class="alert"><b>' + esc(what || '파일을 읽지 못했습니다.') + '</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
+    $('gateError').innerHTML = $('loadError').innerHTML;
+  }
+  function applyModelParts() {
+    const m = L.mergeModels(modelParts.map((q) => q.m));
+    if (!m) { model = null; facts = null; res = null; gateSync(); return; }
+    setModel(m);
+    dwgToModel();
+    showTab('plan');
+    if (dwg) recompute('view', true);
+  }
+  // files를 모델로 읽는다. 돌려주는 값: 입체가 없어 도면으로 넘길 캐드 파일들
+  async function openModels(files) {
+    const msg = $('vpMsg'), toDraw = [];
+    if (!files.length) return toDraw;
     msg.hidden = false; msg.textContent = '모델을 읽는 중…';
-    $('loadError').innerHTML = '';
-    try {
-      const sizeTxt = file.size >= 1e6 ? ' (' + Math.round(file.size / 1e6) + ' MB)' : '';
-      $('gateError').innerHTML = ''; gateProg('model', 0); gateSay(file.name + sizeTxt + ' · 모델을 읽는 중…');
-      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; gateProg('model', p); gateSay(file.name + sizeTxt + ' · ' + msg.textContent); });
-      msg.hidden = true;
-      setModel(m);
-      showTab('plan');
-      gateProg('model', null); gateSync(); gateSay('');
-    } catch (e) {
-      msg.hidden = true;
-      if (e && e.guide) {
-        $('loadError').innerHTML = '<div class="alert"><b>.' + esc(e.ext) + ' 파일은 아직 바로 읽지 못합니다.</b> ' + esc(e.guide.app) + ' 파일은 아래처럼 해 주세요.<ol>' + e.guide.steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol></div>';
-      } else {
-        $('loadError').innerHTML = '<div class="alert"><b>파일을 읽지 못했습니다.</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
+    $('loadError').innerHTML = ''; $('gateError').innerHTML = '';
+    let got = 0;
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i], sizeTxt = file.size >= 1e6 ? ' (' + Math.round(file.size / 1e6) + ' MB)' : '', nth = files.length > 1 ? ' [' + (i + 1) + '/' + files.length + ']' : '';
+      try {
+        gateProg('model', i / files.length); gateSay(file.name + sizeTxt + nth + ' · 모델을 읽는 중…');
+        const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; gateProg('model', (i + p) / files.length); gateSay(file.name + sizeTxt + nth + ' · ' + msg.textContent); });
+        modelParts = modelParts.filter((q) => q.name !== file.name).concat([{ name: file.name, m }]);
+        got++;
+      } catch (e) {
+        if (e && e.flat2d && isCad(file)) { toDraw.push(file); continue; } // 입체가 없는 캐드 파일은 도면으로 읽는다
+        showLoadError(e, file.name + ' 파일을 읽지 못했습니다.');
       }
-      showTab('plan');
-      $('loadError').scrollIntoView({ block: 'nearest' });
-      gateProg('model', null); $('gateError').innerHTML = $('loadError').innerHTML; gateSync(); gateSay('');
     }
+    msg.hidden = true;
+    gateProg('model', null);
+    if (got) applyModelParts();
+    else if (!toDraw.length) { showTab('plan'); $('loadError').scrollIntoView({ block: 'nearest' }); }
+    gateSync(); gateSay('');
+    return toDraw;
   }
 
-  // 여러 파일을 한꺼번에 받으면 PDF는 도면으로, 나머지 첫 파일은 모델로 읽는다
-  async function openFiles(list) {
+  // 여러 파일을 한꺼번에 받는다. PDF는 도면, 3DM·SKP·RVT·IFC는 모델.
+  // 캐드 파일(DWG·DXF)은 어디에 넣었는지로 정한다: 도면 칸이면 도면, 모델 칸이면 모델(입체가 없으면 도면).
+  // 칸을 정하지 않고 놓았을 때는 다른 모델 파일이 함께 있거나 이미 모델이 있으면 도면, 아니면 모델로 먼저 읽어 본다.
+  async function openFiles(list, hint) {
     const files = Array.from(list || []);
-    const pdfs = files.filter((f) => /\.pdf$/i.test(f.name)), mdl = files.find((f) => !/\.pdf$/i.test(f.name));
     if (!files.length) return;
     const g = $('gate'); if (g && !g.hidden && g.dataset.pg === 'intro') gateShow('load');
-    if (mdl) await openFile(mdl);
-    if (pdfs.length) await openPdfs(pdfs);
+    const cad = files.filter(isCad), rest = files.filter((f) => !isCad(f));
+    let models = rest.filter((f) => !isPdf(f)), draws = rest.filter(isPdf);
+    if (hint === 'draw') { draws = draws.concat(cad); if (models.length) { $('gateError').innerHTML = '<div class="alert"><b>도면 칸에는 PDF와 캐드 도면(DWG·DXF)을 넣습니다.</b> ' + esc(models.map((f) => f.name).join(', ')) + ' 파일은 모델 칸에 넣어 주세요.</div>'; models = []; } }
+    else if (hint === 'model') models = models.concat(cad);
+    else if (models.length || (model && !model.sample)) draws = draws.concat(cad);
+    else models = models.concat(cad);
+    const flat = await openModels(models);
+    draws = draws.concat(flat);
+    if (draws.length) await openDrawings(draws, flat.length ? flat.map((f) => f.name) : null);
+  }
+  function removeModelPart(name) { modelParts = modelParts.filter((q) => q.name !== name); applyModelParts(); gateSync(); gateSay(''); }
+  function removeDrawing(name) {
+    if (!dwg) return;
+    const pages = dwg.pages.filter((p) => p.file !== name);
+    dwg = pages.length ? Object.assign({}, dwg, { pages, sum: PDF.combine(pages) }) : null;
+    dwgToModel(); if (model) recompute('view', true); else renderDwg();
+    gateSync(); gateSay('');
   }
 
   // ───────── 도면(PDF) ─────────
@@ -1398,26 +1437,35 @@
     model.dwg = ok ? Object.assign({}, dwg.sum.dwg, { off: dwg.off }) : null;
     if (dwg && dwg.useOn && dwg.sum.use && !model.sample && S.use !== dwg.sum.use && D.USES.some((u) => u.id === dwg.sum.use)) { dwg.prevUse = S.use; S.use = dwg.sum.use; syncForms(); save(); }
   }
-  async function openPdfs(files) {
+  async function openDrawings(files, fromModel) {
     const msg = $('vpMsg');
-    if (!PDF) return;
+    if (!PDF || !files.length) return;
     msg.hidden = false; msg.textContent = '도면을 읽는 중…';
+    const pdfs = files.filter(isPdf), cads = files.filter(isCad), w1 = pdfs.length / files.length;
     try {
       $('gateError').innerHTML = ''; gateProg('pdf', 0); gateSay('도면을 읽는 중…');
-      const r = await PDF.read(files, (p, name) => { msg.textContent = '도면을 읽는 중 · ' + name + ' · ' + Math.round(p * 100) + '%'; gateProg('pdf', p); gateSay(msg.textContent); });
+      const say = (p, name) => { msg.textContent = '도면을 읽는 중 · ' + name + ' · ' + Math.round(p * 100) + '%'; gateProg('pdf', p); gateSay(msg.textContent); };
+      let got = [], notes = [];
+      if (pdfs.length) { const r = await PDF.read(pdfs, (p, name) => say(p * w1, name)); got = got.concat(r.pages); }
+      if (cads.length) {
+        if (!window.BimDwgPlan) throw new Error('캐드 도면 읽기 모듈이 없습니다.');
+        const r = await window.BimDwgPlan.read(cads, (f) => L.cadDb(f), (p, name) => say(w1 + p * (1 - w1), name));
+        got = got.concat(r.pages.filter((p) => p.floor || p.n >= 5)); notes = r.notes;
+        for (const f of cads) if (!r.pages.some((p) => p.file === f.name) && !notes.some((q) => q.indexOf(f.name) === 0)) notes.push(f.name + ': 평면도로 읽을 내용을 찾지 못했습니다');
+      }
       const old = dwg && dwg.pages ? dwg.pages.filter((p) => !files.some((f) => f.name === p.file)) : [];
-      const pages = old.concat(r.pages);
-      dwg = { pages, sum: PDF.combine(pages), on: true, off: null, useOn: true, prevUse: null, ai: null, err: '' };
+      const pages = old.concat(got);
+      if (pages.length) dwg = { pages, sum: PDF.combine(pages), on: dwg ? dwg.on : true, off: dwg ? dwg.off : null, useOn: dwg ? dwg.useOn : true, prevUse: dwg ? dwg.prevUse : null, ai: null, err: '' };
       msg.hidden = true;
       dwgToModel();
-      showTab('plan');
-      recompute('view', true);
-      const el = $('dwgBox'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+      if (model) { showTab('plan'); recompute('view', true); const el = $('dwgBox'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); }
+      const info = (fromModel && fromModel.length ? [fromModel.join(', ') + ': 입체 형상이 없어 도면으로 읽었습니다'] : []).concat(notes);
+      if (info.length) $('gateError').innerHTML = '<div class="alert">' + info.map(esc).join('<br>') + '</div>';
       gateProg('pdf', null); gateSync(); gateSay('');
     } catch (e) {
       msg.hidden = true;
-      $('loadError').innerHTML = '<div class="alert"><b>도면 PDF를 읽지 못했습니다.</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
-      gateProg('pdf', null); $('gateError').innerHTML = $('loadError').innerHTML; gateSync(); gateSay('');
+      showLoadError(e, '도면을 읽지 못했습니다.');
+      gateProg('pdf', null); gateSync(); gateSay('');
     }
   }
   const zs = (z) => (z == null ? '—' : (z > 0 ? '+' : z < 0 ? '−' : '±') + Math.abs(z).toFixed(2));
@@ -1517,7 +1565,7 @@
     window.addEventListener('dragenter', (e) => { if (hasFiles(e)) { depth++; drop.hidden = false; gateDrag(true); e.preventDefault(); } });
     window.addEventListener('dragover', (e) => { if (!drop.hidden || hasFiles(e)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; } });
     window.addEventListener('dragleave', (e) => { depth = Math.max(0, depth - 1); if (!depth || !e.relatedTarget) { depth = 0; drop.hidden = true; gateDrag(false); } });
-    window.addEventListener('drop', (e) => { depth = 0; drop.hidden = true; gateDrag(false); if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); openFiles(e.dataTransfer.files); } });
+    window.addEventListener('drop', (e) => { depth = 0; drop.hidden = true; gateDrag(false); if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); const t = e.target && e.target.closest ? e.target.closest('#gateModel, #gatePdf') : null; openFiles(e.dataTransfer.files, t ? (t.id === 'gatePdf' ? 'draw' : 'model') : null); } });
 
     $('condForm').addEventListener('submit', (e) => e.preventDefault());
     $('rateForm').addEventListener('submit', (e) => e.preventDefault());
@@ -1611,7 +1659,10 @@
       zBusy = false;
     };
     if (window.BIM_CONFIG && window.BIM_CONFIG.map === 'vworld' && window.BIM_CONFIG.vworldKey) { $('zoneReadBox').hidden = false; $('zoneReadBtn').addEventListener('click', zoneRead); }
-    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); }, picked: zoneRead });
+    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); }, picked: zoneRead,
+      // 지도에서 필지를 고르면 그 경계와 면적을 대지로 쓴다(풀면 모델에서 읽기로 돌아간다)
+      parcel: (p) => { S.law.siteMode = p ? 'map' : 'auto'; if (p) S.law.siteArea = String(Math.round(p.area)); S.law.demo = false; S.law.edges = null; syncForms(); syncLaw(); save(); recompute('none'); },
+      moved: () => { save(); recompute('none'); } });
     for (const id of ['lawForm', 'siteForm']) {
       $(id).addEventListener('input', onLaw);
       $(id).addEventListener('change', onLaw);
@@ -1717,8 +1768,9 @@
     { const d = new Date(), z = (n) => String(n).padStart(2, '0'); $('gateDate').textContent = d.getFullYear() + '.' + z(d.getMonth() + 1) + '.' + z(d.getDate()); }
     $('gateModel').addEventListener('click', () => $('gateModelIn').click());
     $('gatePdf').addEventListener('click', () => $('gatePdfIn').click());
-    $('gateModelIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs); });
-    $('gatePdfIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs); });
+    $('gateModelIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs, 'model'); });
+    $('gatePdfIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs, 'draw'); });
+    $('gateFiles').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-rm]'); if (!b) return; const nm = b.getAttribute('data-name'); if (b.getAttribute('data-rm') === 'model') removeModelPart(nm); else removeDrawing(nm); });
     $('gateRun').addEventListener('click', gateRun);
     $('btnHome').addEventListener('click', () => curtainRun('00', '모델 · 도면', full(), () => gateShow('load')));
     document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#report [data-rp]'); if (!b) return; const k = b.getAttribute('data-rp'); if (k === 'close') closeReport(); else if (k === 'print') window.print(); else if (k === 'html') saveReportHTML(); });

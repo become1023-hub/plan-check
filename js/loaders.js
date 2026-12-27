@@ -7,11 +7,10 @@
   const RHINO_PKG = CDN + 'rhino3dm@8.4.0/';
 
   // 받는 형식: Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC(.ifc). .rvt와 .dwg는 아래 안내를 보여 준다
-  const FORMATS = { '3dm': 'Rhino 3DM', skp: 'SketchUp SKP', rvt: 'Revit RVT', dwg: 'AutoCAD DWG', ifc: 'IFC(Revit 내보내기)' };
+  const FORMATS = { '3dm': 'Rhino 3DM', skp: 'SketchUp SKP', rvt: 'Revit RVT', dwg: 'AutoCAD DWG', dxf: 'AutoCAD DXF', ifc: 'IFC(Revit 내보내기)' };
   // 아직 직접 읽지 못하는 형식과 그때 할 일
   const EXPORT_GUIDE = {
     rfa: { app: 'Revit 패밀리', steps: ['패밀리 파일은 건물 모델이 아닙니다. 프로젝트(.rvt)를 열어 파일 > 내보내기 > IFC로 저장한 뒤 올려 주세요.'] },
-    dxf: { app: 'DXF', steps: ['DXF 대신 AutoCAD 파일(.dwg)을 그대로 올려 주세요.'] },
     obj: { app: 'OBJ', steps: ['Rhino(.3dm), SketchUp(.skp), Revit(.rvt 또는 내보낸 .ifc), AutoCAD(.dwg) 파일을 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
     dae: { app: 'COLLADA', steps: ['SketchUp 파일은 이제 .skp를 그대로 읽습니다. 내보내지 말고 .skp를 올려 주세요.'] },
     glb: { app: 'glTF', steps: ['Rhino(.3dm), SketchUp(.skp), Revit(.rvt 또는 내보낸 .ifc), AutoCAD(.dwg) 파일을 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
@@ -526,6 +525,32 @@
     return finish3dm(st);
   }
 
+  // AutoCAD 파일(DWG·DXF) → LibreDWG가 읽은 db. 모델 읽기와 도면 읽기가 함께 쓴다
+  async function cadDb(file) {
+    let D;
+    try { D = await getDwg(); } catch (e) { throw new Error('AutoCAD 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.'); }
+    const isDxf = /\.dxf$/i.test(file.name || '');
+    let db = null;
+    try { const h = D.lib.dwg_read_data(await file.arrayBuffer(), isDxf ? D.T.DXF : D.T.DWG); if (h) { db = D.lib.convert(h); D.lib.dwg_free(h); } } catch (e) { db = null; }
+    if (!db) throw new Error((isDxf ? 'DXF' : 'DWG') + ' 파일을 읽지 못했습니다. AutoCAD에서 2018 형식 이하로 다시 저장해 올려 보세요.');
+    return db;
+  }
+  // 여러 모델 파일을 하나로: 같은 원점을 쓴다고 보고 개체를 그대로 합친다
+  function mergeModels(list) {
+    if (!list.length) return null;
+    if (list.length === 1) return list[0];
+    const a = list[0], m = Object.assign({}, a, { name: a.name + ' 외 ' + (list.length - 1) + '개', bytes: 0, objects: [], warnings: [], parts: [] });
+    for (const q of list) {
+      m.bytes += q.bytes || 0; m.parts.push({ name: q.name, n: q.objects.length, format: q.format });
+      for (const o of q.objects) { o.file = q.name; m.objects.push(o); }
+      for (const w of (q.warnings || [])) m.warnings.push(q.name + ': ' + w);
+      if (!m.storeys && q.storeys) m.storeys = q.storeys;
+      if (!m.materialHint && q.materialHint) m.materialHint = q.materialHint;
+    }
+    m.format = Array.from(new Set(list.map((q) => q.format))).join(' + ');
+    return m;
+  }
+
   // ───────── 한 덩어리 메시를 연결 요소로 분리 ─────────
   function splitComponents(pos) {
     const nV = pos.length / 3;
@@ -619,7 +644,7 @@
     const ext = extOf(file.name);
     const tick = async (p, msg) => { if (onProgress) onProgress(p, msg); await new Promise((r) => setTimeout(r, 0)); };
     if (EXPORT_GUIDE[ext]) { const e = new Error('guide'); e.guide = EXPORT_GUIDE[ext]; e.ext = ext; throw e; }
-    if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 받지 않습니다. Rhino(.3dm), SketchUp(.skp), Revit(.rvt), AutoCAD(.dwg) 파일이나 IFC(.ifc)를 올려 주세요.');
+    if (!FORMATS[ext]) throw new Error('.' + (ext || '?') + ' 형식은 받지 않습니다. Rhino(.3dm), SketchUp(.skp), Revit(.rvt), AutoCAD(.dwg·.dxf) 파일이나 IFC(.ifc)를 올려 주세요.');
     const model = { name: file.name, bytes: file.size || 0, format: FORMATS[ext], ext, objects: [], storeys: null, warnings: [], materialHint: null, unitScale: 1, up: 'y', unitKnown: true };
     await tick(0.02, '파일 읽는 중');
     if (ext === 'ifc') {
@@ -691,20 +716,15 @@
       model.warnings = ['Revit 파일을 직접 읽는 기능은 시험 단계입니다. 부재는 위치와 크기를 맞춘 단순한 형태(상자·돌출)로 읽히고, 경사진 벽·곡면·개구부는 정확하지 않을 수 있습니다. 결과가 이상하면 IFC로 내보내 올려 주세요.'].concat(r.warnings || []);
       if (r.projectName) model.project = r.projectName;
       if (r.north) model.north = r.north;
-    } else if (ext === 'dwg') {
+    } else if (ext === 'dwg' || ext === 'dxf') {
       // AutoCAD 파일: LibreDWG(GPL-3.0)가 파일을 읽고, dwg.js가 3차원 개체를 메시로 바꾼다
       await tick(0.08, 'AutoCAD 읽기 모듈 준비(처음 한 번, 약 8 MB)');
-      let D;
-      try { D = await getDwg(); } catch (e) { throw new Error('AutoCAD 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.'); }
-      await tick(0.3, 'DWG 읽는 중');
-      let db = null;
-      try { const h = D.lib.dwg_read_data(await file.arrayBuffer(), D.T.DWG); if (h) { db = D.lib.convert(h); D.lib.dwg_free(h); } } catch (e) { db = null; }
-      if (!db) throw new Error('DWG 파일을 읽지 못했습니다. AutoCAD에서 2018 형식 이하로 다시 저장해 올려 보세요.');
+      const db = await cadDb(file);
       await tick(0.6, 'DWG 형상 변환');
       const r = root.BimDwg.convert(db, tri2d);
       let objs = r.objects.slice();
       for (const s of r.soup) { const parts = s.pos.length / 9 <= 400000 ? splitComponents(s.pos) : null; if (parts && parts.length > 1 && parts.length <= 4000) parts.forEach((q, i) => objs.push({ name: s.name + ' #' + (i + 1), layer: s.layer, cat: null, pos: q })); else objs.push(s); }
-      if (!objs.length) throw new Error('이 DWG에는 입체 형상이 없습니다. 3D 솔리드나 메시, 두께를 준 개체가 있어야 합니다. 2차원 평면 도면은 읽지 못합니다.' + (r.stats.flat ? ' (2차원 개체만 ' + r.stats.flat + '개 있었습니다.)' : ''));
+      if (!objs.length) { const er = new Error('이 파일에는 입체 형상이 없습니다(2차원 개체 ' + (r.stats.flat || 0) + '개). 평면 도면이면 도면 칸에 넣어 주세요.'); er.flat2d = true; throw er; }
       model.objects = objs; model.warnings = r.warnings;
       model.unitScale = 1; scaleBy(model, r.scale); setUp(model, 'z'); model.unitKnown = r.unitKnown;
     } else if (ext === 'skp') {
@@ -736,7 +756,7 @@
     return model;
   }
 
-  const api = { load, setUnit, setUp, FORMATS, EXPORT_GUIDE, extOf, parseOBJ, parseSTL, read3dm, read3dmFile, scan3dm, CFG3DM, readSkp, splitComponents, extent, tri2d };
+  const api = { load, setUnit, setUp, FORMATS, EXPORT_GUIDE, extOf, parseOBJ, parseSTL, read3dm, read3dmFile, scan3dm, CFG3DM, cadDb, mergeModels, readSkp, splitComponents, extent, tri2d };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BimLoaders = api;
 })(typeof self !== 'undefined' ? self : this);

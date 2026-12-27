@@ -358,7 +358,14 @@
     // 대지 다각형
     let poly = null, src = '';
     const raw = f.siteRaw;
-    if (L.siteMode !== 'rect' && raw && raw.poly && raw.poly.length >= 3) { poly = raw.poly.map(T); src = raw.src; }
+    const pc = L.map && L.map.parcel && L.map.parcel.ring && L.map.parcel.ring.length >= 3 ? L.map.parcel : null;
+    if (L.siteMode === 'map' && pc) {
+      // 지도에서 고른 필지: 필지 좌표는 정북이 위인 실제 치수(m). 건물 외곽 상자의 가운데를 필지 기준점에 놓고, 지도에서 건물을 옮긴 만큼(bx, by) 어긋나게 둔다
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of bld) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
+      const cx = (x0 + x1) / 2 - (num(L.map.bx) || 0), cy = (y0 + y1) / 2 - (num(L.map.by) || 0);
+      poly = pc.ring.map((p) => [cx + (+p[0] || 0), cy + (+p[1] || 0)]); src = 'map';
+    } else if (L.siteMode !== 'rect' && raw && raw.poly && raw.poly.length >= 3) { poly = raw.poly.map(T); src = raw.src; }
     else if (num(L.rectW) && num(L.rectD)) {
       // 건물의 주 방향에 나란한 직사각형. 건물 외곽 상자의 가운데에 놓고, 넣은 거리가 있으면 그만큼 옮긴다.
       // 건물 외곽에서 가장 긴 변의 방향을 건물의 주 방향으로 본다

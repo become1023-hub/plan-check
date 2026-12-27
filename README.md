@@ -11,7 +11,7 @@
 
 - `index.html`, `css/app.css` — 화면
 - `css/` — `app.css`(배치와 부품), `mono.css`(모노톤 화면: 색·글자·한 줄 항목·챕터 넘김 효과)
-- `js/` — 모델 읽기(`ifc.js`, `dwg.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`, 공법 선택지 `methods.js`, 지역별 기상·공휴일 `wxdata.js`), 도면 PDF 읽기(`pdfplan.js`), 공정 시뮬레이션(`sim.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`, 시작 화면의 캐드식 커서 `cadcur.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
+- `js/` — 모델 읽기(`ifc.js`, `dwg.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`, 공법 선택지 `methods.js`, 지역별 기상·공휴일 `wxdata.js`), 도면 읽기(PDF `pdfplan.js`, 캐드 2차원 도면 `dwgplan.js`), 공정 시뮬레이션(`sim.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`, 시작 화면의 캐드식 커서 `cadcur.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
 
 빌드 과정이 없습니다. 파일을 고쳐 올리면 그대로 반영됩니다.
 

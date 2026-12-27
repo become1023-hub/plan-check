@@ -43,7 +43,11 @@
   P.floorOf = floorOf;
 
   // 한 장 해석. items = [{ s 글자, x, y, h 글자 높이, w 너비 }] (PDF 좌표: 왼쪽 아래가 원점, 단위 pt)
-  P.parsePage = function (items, w, h, fileName) {
+  // opt(벡터 도면용): unit = 좌표 1이 실제 몇 m인지(있으면 기준선 간격을 치수 글자 없이 좌표에서 바로 잰다),
+  //                  labels = 실 이름을 번호 목록이 아니라 평면에 적힌 글자에서 모은다
+  const ROOMISH = /(실|홀|룸|방$|로비|라운지|창고|코어|계단|복도|통로|데크|테라스|발코니|주차|화장실|카페|식당|주방|사무|회의|강의|전시|수장|공연|무대|객석|도서|열람|현관|매표|안내|탈의|샤워|하역|쓰레기|기계|전기|공조|room|hall|lobby|lounge|office|storage|core|stair|corridor|toilet|wc\b|cafe|kitchen|gallery|exhibition|theat|stage|library|parking|mech|elec|entrance|foyer|atrium|void|shop|store)/i;
+  P.parsePage = function (items, w, h, fileName, opt) {
+    opt = opt || {};
     const out = { floor: null, title: '', levels: [], main: null, grid: null, rooms: [], marks: { lift: 0, up: 0, dn: 0, void: 0, shafts: [] }, scale: null, n: items.length, box: null };
     if (!items.length) return out;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -56,11 +60,17 @@
     // 제목: '평면도/Plan'이 든 줄 가운데 글자가 가장 큰 것
     const tl = rows.filter((r) => /(plan|평면)/i.test(r.text)).sort((a, b) => b.h - a.h)[0];
     if (tl) { out.title = tl.text; out.floor = floorOf(tl.text); }
+    if (!out.floor && opt.labels) { // 제목에 '평면도'가 없을 때: 글자가 큰 줄 가운데 층 이름만 적힌 것(예: 'B1F', '지상 2층', 'ROOF')
+      const big = rows.filter((r) => r.text.length <= 24 && floorOf(r.text) && !/(단면|입면|section|elevation)/i.test(r.text)).sort((a, b) => b.h - a.h)[0];
+      const hs = rows.map((r) => r.h).sort((a, b) => a - b), med = hs[Math.floor(hs.length / 2)] || 0;
+      if (big && big.h >= med * 1.4) { out.title = big.text; out.floor = floorOf(big.text); }
+    }
+    out.sheet = /(단면|section)/i.test(out.title || '') || rows.some((r) => r.h >= 1 && /(단면도|\bsection\b)/i.test(r.text) && r.text.length < 30) ? 'section' : /(입면|elevation)/i.test(out.title || '') ? 'elevation' : 'plan';
     if (!out.floor) out.floor = floorOf(fileName);
     // 레벨 표기: +5100, -6,020, ±0, FL+5.1 …
     const lv = [];
     for (const it of items) {
-      const m = it.s.trim().match(/^(?:[A-Z]{1,3}\.?\s*)?([+\-±−–])\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:m|mm)?$/i);
+      const m = it.s.trim().match(/^(?:\d{0,2}[A-Z](?:\.?[A-Z]){0,2}\.?\s*[:=]?\s*)?([+\-±−–])\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:m|mm)?$/i);
       if (!m) continue;
       const neg = m[1] === '-' || m[1] === '−' || m[1] === '–', raw = num(m[2]), isM = /\./.test(m[2]) && raw < 200;
       const z = (neg ? -1 : 1) * (isM ? raw : raw / 1000);
@@ -81,12 +91,12 @@
         const arr = g.items.slice().sort((a, b) => (horiz ? a.x - b.x : a.y - b.y)), pos = arr.map((q) => (horiz ? q.x + (q.w || 0) / 2 : q.y)), gaps = [];
         for (let i = 1; i < pos.length; i++) gaps.push(Math.round((pos[i] - pos[i - 1]) * 2) / 2);
         const md = mode(gaps.map((q) => Math.round(q)));
-        if (md.v < 6 || md.n < Math.max(2, gaps.length * 0.5)) continue;
+        if (opt.unit ? (Math.min.apply(null, gaps) < 3) : (md.v < 6 || md.n < Math.max(2, gaps.length * 0.5))) continue;
         // 기호가 X0, X1 … 또는 A, B … 처럼 이어지는지
         const names = arr.map((q) => q.s.trim()), pre = names[0].replace(/\d+'?$/, ''), seq = names.filter((s2) => s2.replace(/\d+'?$/, '') === pre).length;
         if (seq < names.length * 0.7) continue;
         const sc = arr.length * (md.n / gaps.length) + g.h;
-        if (!best || sc > best.sc) best = { sc, labels: names, gap: md.v, pos, len: pos[pos.length - 1] - pos[0], h: g.h };
+        if (!best || sc > best.sc) best = { sc, labels: names, gap: md.v, gaps, pos, len: pos[pos.length - 1] - pos[0], h: g.h };
       }
       return best;
     };
@@ -94,7 +104,12 @@
     // 치수: 기준선 사이에 반복해서 적힌 숫자
     const dims = items.map((it) => it.s.trim()).filter((s) => /^\d{3,5}$/.test(s)).map(Number).filter((v) => v >= 300 && v <= 30000);
     const dm = dims.length ? mode(dims) : null;
-    if ((gx || gy) && dm && dm.n >= 3) {
+    if ((gx || gy) && opt.unit) {
+      // 좌표가 실제 치수이므로 간격을 그대로 잰다(0.05 m 단위로 맞춤)
+      const mm = (v) => Math.round(v * opt.unit * 20) / 20, side = (g) => (g ? { labels: g.labels, n: g.labels.length, len: mm(g.len), gaps: g.gaps.map(mm), max: Math.max.apply(null, g.gaps.map(mm)) } : null);
+      const all = (gx ? gx.gaps : []).concat(gy ? gy.gaps : []).map(mm).filter((v) => v > 0.5);
+      out.grid = { module: all.length ? mode(all).v : null, ptPerM: 1 / opt.unit, x: side(gx), y: side(gy), max: all.length ? Math.max.apply(null, all) : null };
+    } else if ((gx || gy) && dm && dm.n >= 3) {
       const g = gx || gy, ptPerM = g.gap / (dm.v / 1000);
       out.grid = { module: dm.v / 1000, ptPerM, x: gx ? { labels: gx.labels, n: gx.labels.length, len: Math.round(gx.len / ptPerM * 100) / 100 } : null, y: gy ? { labels: gy.labels, n: gy.labels.length, len: Math.round(gy.len / (gy.gap / (dm.v / 1000)) * 100) / 100 } : null };
       out.scale = Math.round((dm.v / (g.gap * 25.4 / 72)) / 5) * 5; // 종이 위 1 mm가 실제 몇 mm인가
@@ -103,6 +118,7 @@
       const bar = rows.find((r) => /^0\s+\d+(\s+\d+)*\s*\(?m\)?$/i.test(r.text) && r.items.length >= 3);
       if (bar) { const a = bar.items[0], b = bar.items[bar.items.length - 1], v = num(b.s); if (v > 0 && b.x > a.x) { const ptPerM = (b.x - a.x) / v; out.scale = Math.round((1000 / (ptPerM * 25.4 / 72)) / 10) * 10; out.grid = { module: null, ptPerM, x: null, y: null }; } }
     }
+    if (!out.scale) { for (const r of rows) { const m = r.text.match(/(?:S(?:CALE)?\s*[=:]?\s*)1\s*[\/:]\s*(\d{2,4})\b/i) || (r === tl ? r.text.match(/\b1\s*[\/:]\s*(\d{2,4})\b/) : null); if (m) { const v = +m[1]; if (v >= 10 && v <= 2000) { out.scale = v; break; } } } }
     // 실 목록: '1. Entrance Hall' 꼴의 줄
     const seen = new Set();
     for (const r of rows) {
@@ -113,6 +129,25 @@
       seen.add(no); out.rooms.push({ no, name, kind: kindOf(name) });
     }
     out.rooms.sort((a, b) => a.no - b.no);
+    // 평면에 적힌 실 이름(벡터 도면): 층 제목·레벨·치수·기준선 기호가 아닌 짧은 글자 가운데 실 이름으로 보이는 것
+    if (opt.labels && out.rooms.length < 3) {
+      const names = new Map();
+      // 같은 줄에 있어도 멀리 떨어진 글자는 다른 이름이다: 글자 높이의 두 배 넘게 벌어지면 끊는다
+      const phrases = [];
+      for (const r of rows) { if (r === tl) continue; let cur = null, end = 0; for (const it of r.items) { if (cur && it.x - end <= Math.max(2, it.h * 2)) cur.push(it.s.trim()); else { cur = [it.s.trim()]; phrases.push(cur); } end = it.x + (it.w || 0); } }
+      for (const ph of phrases) {
+        const t = ph.join(' ').replace(/\s+/g, ' ').trim();
+        if (t.length < 2 || t.length > 26) continue;
+        if (/^[\d\s.,+\-±:=\/xX×@()°'"%]+$/.test(t) || /(평면도|단면도|입면도|\bplan\b|section|elevation|scale|\bS\s*=|축척|도면|north|^N$)/i.test(t)) continue;
+        if (/^(?:\d{0,2}[A-Z](?:\.?[A-Z]){0,2}\.?\s*[:=]?\s*)?[+\-±−–]\s*[\d,.]+\s*(m|mm)?$/i.test(t) || /^[A-Za-z]{0,2}\d{0,2}'?$/.test(t)) continue;
+        if (/^(up|dn|down|ev|e\/v|elev|lift|ps|eps|ad|pd|ed|da|as|pit|open|void)$/i.test(t)) continue;
+        const base = t.replace(/[\s\-_]*\d+$/, '').replace(/^\d+[.)]\s*/, '');
+        const k = kindOf(t);
+        if (k === 'etc' && !ROOMISH.test(t)) continue;
+        const key = t.toLowerCase(); if (!names.has(key)) names.set(key, { name: t.slice(0, 40), kind: k === 'etc' && ROOMISH.test(base) ? 'etc' : k });
+      }
+      let no = 0; out.rooms = Array.from(names.values()).slice(0, 80).map((q) => ({ no: ++no, name: q.name, kind: q.kind }));
+    }
     // 표기
     const sh = new Set();
     for (const it of items) {
