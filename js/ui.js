@@ -104,7 +104,7 @@
   function lawVis() {
     const vis = (cls, on) => document.querySelectorAll('#siteForm .' + cls).forEach((el) => { el.hidden = !on; });
     { const R = OD && OD.get(S.law.ord), el = $('ordNote'); if (el) { el.hidden = !R; if (R) el.textContent = R.nv ? R.o + '(시행 ' + R.e + ')는 건폐율·용적률을 별표로 정해 값을 읽지 못했습니다. 법령 상한으로 계산하니 "조례 값 직접 입력"을 쓰세요.' :
-      (S.law.ordAuto ? '지도에서 고른 주소에 맞춰 골랐습니다. ' : '') + R.o + '(시행 ' + R.e + ') ' + (R.ba === R.fa ? R.ba : R.ba + '·' + R.fa) + '에서 읽은 값입니다.' + (R.la ? ' 조경 비율은 ' + R.lo + '에서 읽었습니다.' : ' 조경 비율은 이 지역 건축 조례에서 읽지 못해 법령 기준으로 안내합니다.') + (R.pk ? ' 부설주차장은 ' + R.po + '의 값을 씁니다.' : ' 이 지역 주차장 조례의 설치기준 표는 읽지 못해 법령 기준을 씁니다.') + ' 대지 안의 공지처럼 건축 조례의 별표로 정한 값은 아직 반영하지 않았습니다.'; } }
+      (S.law.ordAuto ? '지도에서 고른 주소에 맞춰 골랐습니다. ' : '') + R.o + '(시행 ' + R.e + ') ' + (R.ba === R.fa ? R.ba : R.ba + '·' + R.fa) + '에서 읽은 값입니다.' + (R.la ? ' 조경 비율은 ' + R.lo + '에서 읽었습니다.' : ' 조경 비율은 이 지역 건축 조례에서 읽지 못해 법령 기준으로 안내합니다.') + (R.pk ? ' 부설주차장은 ' + R.po + '의 값을 씁니다.' : ' 이 지역 주차장 조례의 설치기준 표는 읽지 못해 법령 기준을 씁니다.') + (R.gj ? ' 대지 안의 공지는 ' + R.gj.o + '(시행 ' + R.gj.e + ')에서 표를 자동으로 읽은 값을 씁니다' + (R.gj.skip ? '(읽지 못한 줄이 있습니다)' : '') + '. 조례 원문과 대조하세요.' : ' 대지 안의 공지를 정한 건축 조례 별표는 읽지 못해 법령 범위로 비교합니다.'); } }
     vis('l-custom', S.law.ord === 'custom'); vis('l-dup', !!S.law.dup); vis('l-alt', !!S.law.dzAlt); vis('l-air', !!S.law.dzAir);
     vis('l-rect', S.law.siteMode === 'rect' || !(facts && facts.siteRaw));
   }
@@ -156,6 +156,8 @@
     lawVis();
     renderAll();
     if (V.ok()) { V.setSite(res.site.geo, facts); V.showSite(tab === 'site'); }
+    // 띄울 거리 입력란: 조례 별표에서 읽은 값이 있으면 그 값을 흐린 글씨로 보여 준다(비워 두면 그 값으로 비교)
+    { const so = res.site.geo && res.site.geo.so, a = $('l-sbRoad'), b = $('l-sbLot'); if (a) a.placeholder = so && so.road != null ? '조례 ' + so.road : '법령 하한'; if (b) b.placeholder = so && so.lot != null ? '조례 ' + so.lot : '법령 하한'; }
     if (V.ok()) V.setTime(time, res.sc, facts);
     updateTimeline();
   }
@@ -390,7 +392,7 @@
     const laws = LD.LAWS.map((x) => '<li><a href="' + encodeURI(x.u) + '" rel="noopener">' + esc(x.n) + '</a> <span class="sub">' + esc(x.d) + '</span></li>').join('');
     h += '<details class="fold"><summary>읽은 법령과 다루지 않은 범위</summary><div class="fold-body">' +
       '<h5 class="sub-h">읽은 법령(국가법령정보센터, 2026년 12월 21~22일 확인)</h5><ul class="srcs">' + laws + '</ul>' +
-      '<p class="cap">이 검토에 넣지 않은 것: 건축 조례·도시계획 조례의 별표로 정한 값(대지 안의 공지, 용도지역별 허용 건축물), 주차장 조례의 설치제한 지역과 세부 규정, 개별 지구단위계획의 지침, 소방시설의 화재안전기준(배치·수량·성능), 편의시설의 세부 치수, 에너지 성능 계산, 환경영향평가·재해영향평가, 지자체 조례로 정한 심의 대상. 소방시설·편의시설·심의 대상은 규모와 용도로만 가렸고, 창이 적은 층(무창층)처럼 모델에서 알 수 없는 조건은 보지 않았습니다. 판정은 계획 단계의 사전 검토이며 인허가 판단을 대신하지 않습니다.</p></div></details>';
+      '<p class="cap">이 검토에 넣지 않은 것: 도시계획 조례의 별표로 정한 용도지역별 허용 건축물, 건축 조례의 대지 안의 공지 가운데 별표를 읽지 못한 지역과 줄(읽은 135개 지역은 반영), 주차장 조례의 설치제한 지역과 세부 규정, 개별 지구단위계획의 지침, 소방시설의 화재안전기준(배치·수량·성능), 편의시설의 세부 치수, 에너지 성능 계산, 환경영향평가·재해영향평가, 지자체 조례로 정한 심의 대상. 소방시설·편의시설·심의 대상은 규모와 용도로만 가렸고, 창이 적은 층(무창층)처럼 모델에서 알 수 없는 조건은 보지 않았습니다. 판정은 계획 단계의 사전 검토이며 인허가 판단을 대신하지 않습니다.</p></div></details>';
     $('lawOut').innerHTML = h;
   }
 

@@ -6,6 +6,7 @@
   const node = typeof module !== 'undefined' && module.exports;
   const LD = node ? require('./lawdata.js') : root.BimLawData;
   const LW = node ? require('./law.js') : root.BimLaw;
+  const OD = node ? require('./orddata.js') : root.BimOrdData;
   const n0 = (x) => Math.round(x).toLocaleString('ko-KR');
   const r1 = (x) => (Math.round(x * 10) / 10).toFixed(1);
   const num = (v) => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : 0; };
@@ -390,13 +391,19 @@
     }
     let s0 = 0; for (let i = 1; i < n; i++) if (Math.min(E[i].bearing, 360 - E[i].bearing) < Math.min(E[s0].bearing, 360 - E[s0].bearing) - 1e-6) s0 = i;
     E.forEach((e) => { e.no = ((e.j - s0 + n) % n) + 1; });
+    // 건축 조례 별표에서 읽은 값이 있으면 법령 범위의 하한 대신 그 값을 쓴다(직접 넣은 값이 먼저)
+    const RGo = OD && OD.get ? OD.get(L.ord) : null;
+    const so = RGo && OD.setback ? OD.setback(RGo, { c: U.c, tot, zid: Z && Z.id, grp: Z && Z.grp, com: Z && Z.com, ind: Z && Z.ind, semiInd: Z && Z.semiInd, crowd: (U.multi && tot >= 5000) || f.nAbove >= 16 }) : null;
     const sf = setbackLaw(U, Z, tot), sbRoad = L.sbRoad !== '' && L.sbRoad != null && isFinite(parseFloat(L.sbRoad)) ? Math.max(0, parseFloat(L.sbRoad)) : null, sbLot = L.sbLot !== '' && L.sbLot != null && isFinite(parseFloat(L.sbLot)) ? Math.max(0, parseFloat(L.sbLot)) : null;
     let excl = 0;
     for (const e of E) {
       e.widen = e.t === 'road' && e.w > 0 && e.w < 4 ? (4 - e.w) / 2 : 0;
       excl += e.widen * e.len;
-      e.sb = e.t === 'road' ? (sbRoad != null ? sbRoad : sf.road) : (sbLot != null ? sbLot : sf.lot);
-      e.firm = e.t === 'road' ? sbRoad != null || sf.firm : sbLot != null || sf.firm;
+      const oRoad = so && so.road != null ? so.road : null, oLot = so && so.lot != null ? so.lot : null;
+      e.sb = e.t === 'road' ? (sbRoad != null ? sbRoad : oRoad != null ? oRoad : sf.road) : (sbLot != null ? sbLot : oLot != null ? oLot : sf.lot);
+      e.sbSrc = e.t === 'road' ? (sbRoad != null ? 'user' : oRoad != null ? 'ord' : 'law') : (sbLot != null ? 'user' : oLot != null ? 'ord' : 'law');
+      // 조례에서 읽은 값도 확정 값으로 보되, 조건에 따라 달라지는 값이 함께 적힌 줄은 '확인 필요'로 둔다
+      e.firm = e.sbSrc === 'user' || (e.sbSrc === 'ord' ? !so.alt : sf.firm);
       e.req = e.widen + e.sb;
       const dm = polysSegDist(bldPolys, e.a, e.b);
       e.dmin = dm; e.margin = dm - e.req;
@@ -468,7 +475,7 @@
       cells++;
     }
     const lineP = offsetPoly(poly, E.map((e) => e.widen)), buildP = offsetPoly(poly, E.map((e) => e.req));
-    return { ok: true, src, th, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, sbRoad, sbLot,
+    return { ok: true, src, th, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, so, sbRoad, sbLot,
       grid: { x0, y0, cs, nx, ny, h: gh }, buildArea: cells * cs * cs, lineP, buildP, inv, raw: raw || null, sunReq };
   }
 
@@ -562,11 +569,16 @@
         const bad = E.filter((e) => e.margin < -0.05), firm = bad.filter((e) => e.firm);
         const set = g.sbRoad != null || g.sbLot != null;
         let why = g.sf.t + ' 범위에서 건축 조례가 정한 거리만큼 띄어야 합니다.';
-        why += set ? ' 넣은 조례 값(건축선에서 ' + (g.sbRoad != null ? r1(g.sbRoad) + ' m' : '미입력') + ', 인접 대지경계선에서 ' + (g.sbLot != null ? r1(g.sbLot) + ' m' : '미입력') + ')으로 비교했습니다.' : g.sf.firm ? ' 조례 값을 넣지 않아 법령 범위의 하한으로 비교했습니다. 실제 조례 값은 이보다 클 수 있습니다.' : ' 조례 값을 넣지 않아, 건축선에서는 띄울 거리 없이, 인접 대지경계선에서는 민법이 정한 0.5 m로 비교했습니다.';
+        const ordUsed = !!g.so && E.some((e) => e.sbSrc === 'ord'), lawUsed = E.some((e) => e.sbSrc === 'law');
+        const lowTxt = g.sf.firm ? '법령 범위의 하한으로 비교했습니다. 실제 조례 값은 이보다 클 수 있습니다.' : '건축선에서는 띄울 거리 없이, 인접 대지경계선에서는 민법이 정한 0.5 m로 비교했습니다.';
+        if (g.so && (ordUsed || !set)) why += ' ' + OD.setbackText(g.so);
+        if (set) why += ' 넣은 조례 값(건축선에서 ' + (g.sbRoad != null ? r1(g.sbRoad) + ' m' : '미입력') + ', 인접 대지경계선에서 ' + (g.sbLot != null ? r1(g.sbLot) + ' m' : '미입력') + ')' + (ordUsed ? '이 있는 쪽은 넣은 값으로' : '으로') + ' 비교했습니다.';
+        else if (!g.so) why += ' 조례 값을 넣지 않아 ' + lowTxt;
+        else if (lawUsed) why += ' 조례 표에서 값을 얻지 못한 쪽은 ' + lowTxt;
         why += ' 건물에서 가장 가까운 거리는 ' + E.map((e) => tag(e) + ' ' + r1(e.dmin) + ' m').join(', ') + '입니다.';
         if (bad.length) why += ' ' + bad.map((e) => tag(e) + ' 변이 ' + r1(-e.margin) + ' m 모자랍니다').join('. ') + '.';
         if (Z && Z.com) why += ' 상업지역에서는 맞벽 건축으로 경계에 붙여 지을 수 있는 경우가 있습니다.';
-        add({ id: 'setback', grp: 'line', title: '대지 안의 공지(경계에서 띄울 거리)', status: firm.length ? 'bad' : bad.length ? 'warn' : 'ok', value: bad.length ? bad.length + '개 변에서 부족' : '모든 변에서 확보', why, fix: bad.length ? '부족한 변 쪽으로 건물을 물리거나 평면을 줄이세요. 정확한 거리는 지자체 건축 조례의 별표를 확인해 위 입력란에 넣으세요.' : '', law: [BA + ' 제58조·제59조', BE + ' 제80조의2·별표 2', '민법 제242조'] });
+        add({ id: 'setback', grp: 'line', title: '대지 안의 공지(경계에서 띄울 거리)', status: firm.length ? 'bad' : bad.length ? 'warn' : 'ok', value: bad.length ? bad.length + '개 변에서 부족' : '모든 변에서 확보', why, fix: bad.length ? '부족한 변 쪽으로 건물을 물리거나 평면을 줄이세요. ' + (ordUsed ? '조례 별표 원문과 값이 다르면 위 입력란에 직접 넣으세요.' : '정확한 거리는 지자체 건축 조례의 별표를 확인해 위 입력란에 넣으세요.') : '', law: [BA + ' 제58조·제59조', BE + ' 제80조의2·별표 2', '민법 제242조'].concat(g.so ? [g.so.o + '(시행 ' + g.so.e + ')'] : []) });
       }
       // 건축 가능 영역
       if (cap) add({ id: 'buildable', grp: 'line', title: '건축 가능 영역', status: f.fpA > g.buildArea + 1 ? 'warn' : 'info', value: n0(g.buildArea) + '㎡ · 대지의 ' + Math.round(g.buildArea / Math.max(g.areaPoly, 1) * 100) + '%', why: '건축선과 경계에서 띄울 거리를 뺀, 건물을 놓을 수 있는 땅은 약 ' + n0(g.buildArea) + '㎡입니다. 건폐율로 지을 수 있는 건축면적은 ' + n0(cap.fpLaw) + '㎡이므로 ' + (cap.byBuildable ? '띄울 거리 때문에 건폐율을 다 채우지 못합니다.' : '건폐율 한도가 먼저 걸립니다.') + ' 배치도의 점선 안쪽이 이 영역입니다.' + (g.sunOn ? ' 일조 제한 때문에 정북 경계에서 1.5 m 안쪽은 아무 것도 지을 수 없어 이 영역에서 뺐습니다.' : ''), law: [BA + ' 제46조·제58조' + (g.sunOn ? '·제61조' : '')] });
