@@ -535,33 +535,65 @@
     ['winter', '겨울철 능률 저하', '한중 콘크리트 보양으로 늦어지거나 멈춘 날'], ['close', '정리기간', '준공검사 준비, 인수, 청소. 비작업일을 따로 더하지 않음']];
   const days = (x) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(Math.round(x)) + '일';
   const dwon = (x) => (Math.abs(x) < 50 ? '±0' : (x > 0 ? '+' : '−') + won(Math.abs(x)));
-  function methodCards() {
-    const P = res.d.plan, fx = res.fx || {};
-    let changed = 0;
-    const html = P.list.map((it) => {
-      const st = it.stage, e = fx[st.id] || {}, noTime = st.id === 'geo';
-      if (!it.auto) changed++;
-      const recO = it.opts.find((o) => o.id === it.rec.id);
-      const opt = (o) => '<option value="' + o.id + '"' + (o.id === it.id ? ' selected' : '') + '>' + esc(o.n) + (o.id === it.rec.id ? ' — 권장' : '') + '</option>';
-      const eff = (o) => (noTime ? '' : o.id === it.id ? '<span class="mth-eff">지금 고른 공법</span>' : '<span class="mth-eff">바꾸면 기간 ' + days((e[o.id] || {}).d || 0) + ' · 공사비 ' + dwon((e[o.id] || {}).c || 0) + '</span>');
-      const card = (o) => {
-        const bad = it.badOf(o);
-        return '<div class="mth-opt' + (o.id === it.id ? ' is-cur' : '') + '"><div class="mth-opt-h"><b>' + esc(o.n) + '</b>' + (o.id === it.rec.id ? '<span class="tag is-rec">권장</span>' : '') + eff(o) + '</div>' +
-          '<p class="mth-d">' + esc(o.d) + '</p><div class="mth-pc"><div><h6>장점</h6><ul>' + o.pros.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div><div><h6>단점</h6><ul>' + o.cons.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div></div>' +
-          '<p class="mth-fit"><b>맞는 조건</b> ' + esc(o.fit) + '</p>' + (bad ? '<p class="mth-bad"><b>이 계획안에서는</b> ' + esc(bad) + '</p>' : '') + '</div>';
-      };
-      return '<section class="mth"><div class="mth-head"><span class="mth-phase">' + esc(st.phase) + '</span><h5>' + esc(st.name) + '</h5><span class="mth-ask">' + esc(st.ask) + '</span></div>' +
-        '<div class="mth-pick"><label class="sr" for="m-' + st.id + '">' + esc(st.name) + ' 공법</label><select id="m-' + st.id + '" data-mstage="' + st.id + '">' + it.opts.map(opt).join('') + '</select>' +
-        (it.auto ? '<span class="pill is-ok">권장 공법</span>' : '<span class="pill is-warn">권장과 다름</span>') +
-        (SIM && SIM.stageWindow(res.sc, st.id) && facts.mode !== 'mass' ? '<button type="button" class="btn btn-ghost mth-play" data-mplay="' + st.id + '">▶ 3D로 보기</button>' : '') + '</div>' +
-        '<p class="mth-why"><b>권장: ' + esc(recO.n) + '</b> ' + esc(it.rec.why) + '</p>' +
-        (it.bad ? '<p class="mth-bad"><b>고른 공법의 문제</b> ' + esc(it.bad) + '</p>' : '') +
-        (it.note ? '<p class="mth-note">' + esc(it.note) + '</p>' : '') +
-        '<details class="mth-more"><summary>선택지 ' + it.opts.length + '가지의 장단점 비교</summary>' + it.opts.map(card).join('') + '<p class="mth-src">장단점의 근거: ' + esc(st.src) + '</p></details></section>';
-    }).join('');
-    const flow = '<div class="flow" role="group" aria-label="단계마다 고른 공법. 누르면 그 단계가 3D로 재생됩니다">' + P.list.map((it) => '<button type="button" data-mplay="' + it.stage.id + '"' + (it.auto ? '' : ' class="is-alt" title="권장과 다른 공법"') + '><small>' + esc(it.stage.name) + '</small><b>' + esc(it.opt.n) + '</b></button>').join('') + '</div>';
-    return '<div class="card"><h4>단계별 공법 고르기</h4>' + flow + '<p class="cap" style="margin:0 0 10px">단계마다 쓸 수 있는 공법과 장단점입니다. 이 계획안의 조건으로 고른 권장 공법이 처음에 선택되어 있고, 다른 공법으로 바꾸면 공사 기간과 공사비가 다시 계산됩니다. 공사비 차이에는 공법 자체의 단가와, 기간이 달라져 함께 바뀌는 현장관리비·물가상승분이 들어 있습니다.</p>' + html +
-      (changed ? '<p style="margin-top:10px"><button type="button" class="btn" id="mReset">모두 권장 공법으로 되돌리기</button></p>' : '') + '</div>';
+  // ───────── 공법 고르기: 공정 하나에 한 쪽씩. 고르고 '확정 · 다음'으로 넘어간다 ─────────
+  let mStage = '', mDir = 1, mEnter = false; // 지금 보는 쪽(공법 단계 id 또는 결과 쪽 'r0'~'r3'), 넘긴 방향, 넘김 효과를 줄지
+  const mDone = new Set(); // 확인한 쪽
+  const WZ_RES = [['r0', '기간 구성'], ['r1', '월별 비작업일'], ['r2', '공정표'], ['r3', '시공성 검토']];
+  function wzList() { return res && res.d.plan ? res.d.plan.list : []; }
+  function wzSteps() { return wzList().map((it) => ({ id: it.stage.id, name: it.stage.name, it })).concat(WZ_RES.map((r) => ({ id: r[0], name: r[1], it: null }))); }
+  function wzIndex() { const k = wzSteps().findIndex((s) => s.id === mStage); return k < 0 ? 0 : k; }
+  // parts(r): 결과 쪽 r의 내용을 만드는 함수
+  function wizard(parts) {
+    const SS = wzSteps(), N = SS.length, k = wzIndex(), fx = res.fx || {}, sc = res.sc;
+    const no = (n) => String(n + 1).padStart(2, '0');
+    const nb = res.bd ? res.bd.filter((c) => c.status === 'bad' || c.status === 'warn').length : 0;
+    const resB = { r0: f1(sc.months) + '개월', r1: int(sc.parts.hol + sc.parts.wthr + sc.parts.winter) + '일', r2: sc.end.y + '.' + String(sc.end.m).padStart(2, '0') + ' 준공', r3: nb ? '확인 ' + nb : '적합' };
+    const rail = '<div class="wz-rail" role="group" aria-label="이 챕터에서 차례로 볼 것">' + SS.map((s, n) => '<button type="button" data-wz-go="' + n + '" class="' + (n === k ? 'is-cur ' : '') + (mDone.has(s.id) ? 'is-done ' : '') + (s.it && !s.it.auto ? 'is-alt ' : '') + (s.it ? '' : 'is-res') + '"' + (n === k ? ' aria-current="step"' : '') + '><small>' + no(n) + ' ' + esc(s.name) + '</small><b>' + esc(s.it ? s.it.opt.n : resB[s.id]) + '</b></button>').join('') + '</div>' +
+      '<div class="wz-prog" aria-hidden="true"><i style="width:' + ((k + 1) / N * 100).toFixed(1) + '%"></i></div>';
+    const cls = 'wz-page' + (mEnter ? ' is-enter' + (mDir < 0 ? ' is-back' : '') : '');
+    const cur = SS[k], nextName = k + 1 < N ? SS[k + 1].name : '06 공사비';
+    const nav = (mid) => '<div class="wz-nav"><button type="button" class="btn" data-wz-go="' + (k - 1) + '"' + (k === 0 ? ' disabled' : '') + '>← 이전</button>' + (mid || '<span></span>') +
+      '<button type="button" class="btn btn-primary" data-wz-next="1">확인 · 다음 ' + esc(nextName) + ' →</button></div>';
+    if (!cur.it) {
+      // 결과 쪽
+      const r = +cur.id.slice(1), L = wzList(), changed = L.filter((it) => !it.auto).length;
+      const sum = r === 0 ? '<div class="wz-sum">' + L.map((it, n) => '<button type="button" class="wz-sumrow" data-wz-go="' + n + '"><span>' + no(n) + '</span><b>' + esc(it.stage.name) + '</b><em>' + esc(it.opt.n) + '</em><i class="pill ' + (it.auto ? 'is-ok">권장' : 'is-warn">변경') + '</i></button>').join('') + '</div>' : '';
+      return '<section class="wz">' + rail + '<div class="' + cls + '"><p class="wz-k">' + no(k) + ' / ' + no(N - 1) + ' · 결과</p><h3>' + esc(cur.name) + '</h3>' + sum + parts(r) +
+        nav(r === 0 && changed ? '<button type="button" class="btn btn-ghost" id="mReset">모두 권장 공법으로</button>' : '') + '</div></section>';
+    }
+    const it = cur.it, st = it.stage, e = fx[st.id] || {}, noTime = st.id === 'geo', recO = it.opts.find((o) => o.id === it.rec.id);
+    const canPlay = SIM && SIM.stageWindow(res.sc, st.id) && facts.mode !== 'mass';
+    const opt = (o) => {
+      const on = o.id === it.id, bad = it.badOf(o), x = e[o.id] || {};
+      const eff = on ? '지금 선택' : noTime ? '' : '기간 ' + days(x.d || 0) + ' · 공사비 ' + dwon(x.c || 0);
+      return '<div class="wz-opt' + (on ? ' is-cur' : '') + (bad ? ' is-bad' : '') + '" role="radio" tabindex="0" aria-checked="' + on + '" data-wz-opt="' + o.id + '">' +
+        '<div class="wz-opt-h"><i aria-hidden="true"></i><b>' + esc(o.n) + (o.id === it.rec.id ? ' <span class="tag is-rec">권장</span>' : '') + '</b><span class="wz-eff">' + eff + '</span></div>' +
+        '<div class="wz-body"><p class="wz-d">' + esc(o.d) + '</p><div class="wz-pc"><div><h6>장점</h6><ul>' + o.pros.map((y) => '<li>' + esc(y) + '</li>').join('') + '</ul></div><div><h6>단점</h6><ul>' + o.cons.map((y) => '<li>' + esc(y) + '</li>').join('') + '</ul></div></div>' +
+        '<p class="wz-fit"><b>맞는 조건</b> ' + esc(o.fit) + '</p>' + (bad ? '<p class="mth-bad"><b>이 계획안에서는</b> ' + esc(bad) + '</p>' : '') + '</div>' +
+        (bad && !on ? '<p class="wz-warn">' + esc(bad) + '</p>' : '') + '</div>';
+    };
+    return '<section class="wz">' + rail + '<div class="' + cls + '"><p class="wz-k">' + no(k) + ' / ' + no(N - 1) + ' · ' + esc(st.phase) + '</p><h3>' + esc(st.name) + '</h3><p class="wz-ask">' + esc(st.ask) + '</p>' +
+      '<div class="wz-opts" role="radiogroup" aria-label="' + esc(st.name) + ' 공법">' + it.opts.map(opt).join('') + '</div>' +
+      '<details class="why"><summary>권장 이유</summary><p><b>' + esc(recO.n) + '</b> ' + esc(it.rec.why) + '</p>' + (it.note ? '<p>' + esc(it.note) + '</p>' : '') + '<p class="cap">장단점의 근거: ' + esc(st.src) + '</p></details>' +
+      nav(canPlay ? '<button type="button" class="btn btn-ghost" data-mplay="' + st.id + '">▶ 다시 보기</button>' : '') + '</div></section>';
+  }
+  // 쪽 넘기기: 공법 쪽에서는 그 공정을 3D로 재생하고, 결과 쪽에서는 완성 모습으로. 마지막 쪽 다음은 다음 챕터
+  function wzGo(n, confirm) {
+    const SS = wzSteps(), N = SS.length, k = wzIndex();
+    if (confirm) mDone.add(SS[k].id);
+    if (n >= N) { renderBuild(); showTab('cost'); return; }
+    const to = Math.max(0, n);
+    mDir = to >= k ? 1 : -1; mStage = SS[to].id; mEnter = true;
+    renderBuild(); mEnter = false;
+    const wz = document.querySelector('#tab-build .wz'), pn = $('panel');
+    if (wz && pn && tab === 'build') { const r = wz.getBoundingClientRect(), pr = pn.getBoundingClientRect(); if (r.top < pr.top + 40 || r.top > pr.bottom - 200) pn.scrollTop += r.top - pr.top - 56; }
+    wzPlay();
+  }
+  function wzPlay() {
+    if (!res || tab !== 'build') return;
+    const s = wzSteps()[wzIndex()];
+    if (!s || !s.it) { stopPlay(); phaseKey = null; setTime(null); if (V.ok()) V.fit(); return; }
+    playStage(s.id);
   }
   function renderBuild() {
     const sc = res.sc, p = sc.parts, T = {};
@@ -572,6 +604,19 @@
     const rows = PART.filter((x) => p[x[0]] > 0.5).map((x) => '<tr><th scope="row"><i class="sw" style="background:' + C.PARTC[x[0]] + '"></i>' + x[1] + '<div class="sub">' + x[2] + '</div></th><td class="num">' + int(p[x[0]]) + '일</td><td class="num">' + f1(p[x[0]] / sc.total * 100) + '%</td></tr>').join('');
     const bench = sc.bench ? '국토교통부 가이드라인 부록 5의 실적 기반 산식(' + esc(sc.bench.kind) + ' 식, ' + (sc.bench.kind === '기타 건축물' ? '총공사비·층수·연면적을' : sc.bench.kind === '공동주택' ? '총공사비와 지상 층수를' : '총공사비를') + ' 넣어 계산)으로는 약 ' + f1(sc.bench.months) + '개월이고, 준비·정리기간을 더하면 약 ' + f1(sc.bench.full) + '개월입니다. 가이드라인은 따로 계산한 기간이 이 값에서 ±20%를 벗어나면 계산을 다시 살펴보라고 합니다. 이 계획안은 ' + (sc.bench.dev >= 0 ? '+' : '−') + Math.abs(Math.round(sc.bench.dev * 100)) + '%' + (Math.abs(sc.bench.dev) > 0.2 ? '로 그 범위 밖입니다(층수·지하 깊이·공법이 식의 평균적인 건물과 다르면 벌어집니다)' : '로 그 범위 안입니다') + '. 조달청이 관리한 공공 건축 110건의 실제 공사 기간은 \'기타 건축물\' 식의 평균 69%였습니다(논문).' + (sc.bench.pub ? ' 조달청이 2015~2025년에 발주한 공공 건축물 1,223건의 계약 공사일수를 연면적·층수로 회귀한 식으로는 약 ' + f1(sc.bench.pub) + '개월입니다(발주할 때 정한 기간이며 실제 걸린 기간은 아닙니다).' : '') : '';
     const calRows = sc.cal.map((c) => '<tr><th scope="row">' + c.y + '.' + String(c.m).padStart(2, '0') + '</th><td style="white-space:nowrap">' + C.PHASE[c.cls] + '</td><td class="num">' + c.wk + '</td><td class="num">' + c.hol + '</td><td class="num">' + f1(c.A) + '</td><td class="num">' + c.C + '</td><td class="num">' + (c.F > 0 && c.cls !== 'prep' && c.cls !== 'close' ? f1(c.F) : '') + '</td><td class="num">' + (c.cls === 'prep' || c.cls === 'close' ? '—' : f1(c.N)) + '</td><td>' + esc(c.names.join(', ')) + '</td></tr>').join('');
+    if (!wzSteps().some((s) => s.id === mStage)) mStage = wzSteps()[0].id;
+    // 결과 쪽 네 가지: 기간 구성, 월별 비작업일, 공정표, 시공성 검토
+    const parts = (r) => (r === 0 ? (
+      '<div class="card"><h4>공사 기간은 이렇게 구성됩니다</h4>' + C.parts(sc) +
+      '<div class="tblwrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>구성</th><th class="num">일수</th><th class="num">비중</th></tr></thead><tbody>' + rows + '</tbody><tfoot><tr><th scope="row">전체</th><td class="num">' + int(sc.total) + '일</td><td class="num">100%</td></tr></tfoot></table></div>' +
+      '<p class="cap">국토교통부 「공공 건설공사의 공사기간 산정기준」의 틀(준비기간 + 작업일수 + 비작업일수 + 정리기간)로 계산했습니다. 빠른 경우와 늦은 경우는 층당 골조 작업일수만 바꿔 본 값입니다. ' + bench + '</p></div>'
+    ) : r === 1 ? (
+      '<div class="card"><h4>달마다 일하지 못하는 날</h4>' + C.nonwork(sc) +
+      '<p class="cap">' + esc(sc.wx.name) + ' 지점의 최근 10년(2015~2024) 월평균 일수입니다(국토교통부 가이드라인 부록 3' + (sc.wx.ref ? ', 부록에 이 도시가 없어 가장 가까운 ' + esc(sc.wx.ref) + ' 지점 값' : '') + '). ' + how + '. 그 달의 주된 공종에 따라 세는 기상이 다릅니다: 토공·기초·외장은 비 5 mm 이상·일최고 0℃ 이하·눈 5 cm 이상·순간풍속 15 m/s 이상인 날, 골조(콘크리트)는 비 3 mm 이상과 체감온도 33℃ 이상인 날까지 셉니다. 실내 마감은 기상의 영향을 받지 않는 것으로 보았습니다. 준비기간과 정리기간에는 비작업일을 따로 더하지 않습니다.</p>' +
+      '<details class="fold" style="margin-top:10px"><summary>달별 표로 보기</summary><div class="tblwrap" style="border:0;max-height:300px;overflow:auto"><table class="tbl"><thead><tr><th>월</th><th>주된 공종</th><th class="num">일요일</th><th class="num">공휴일</th><th class="num">기상</th><th class="num">겹침</th><th class="num">8일까지 보충</th><th class="num">비작업일</th><th>그 달의 공휴일</th></tr></thead><tbody>' + calRows + '</tbody></table></div></details></div>'
+    ) : r === 2 ? (
+      '<div class="card"><h4>공정표</h4>' + C.gantt(sc) + '<p class="cap">왼쪽 3D 화면 아래의 재생 단추를 누르면 이 순서대로 건물이 올라갑니다. 세로선이 현재 시점입니다. 막대 길이는 비작업일을 포함한 달력 기준입니다.</p></div>'
+    ) : checkCards(res.bd) + buildBasis());
     $('tab-build').innerHTML =
       '<p class="lead">' + leadFor(res.bd, ['시공하기', '시공할', '시공에']) + '</p>' +
       '<div class="tiles">' +
@@ -579,15 +624,7 @@
       '<div class="tile"><small>빠른 경우 ~ 늦은 경우</small><b>' + f1(sc.range.fast.months) + ' ~ ' + f1(sc.range.slow.months) + '</b><span>층당 골조 ' + f1(sc.cyc[0]) + ' ~ ' + f1(sc.cyc[2]) + ' 작업일</span></div>' +
       '<div class="tile"><small>지상 골조</small><b>' + f1((T.frame.end - T.frame.start) / A.DAY) + '개월</b><span>층당 작업 ' + f1(sc.cyc[1]) + '일 · 달력 ' + f1(sc.perFloor) + '일</span></div>' +
       '<div class="tile"><small>일하지 못하는 날</small><b>' + int(non) + '일</b><span>전체의 ' + Math.round(non / sc.total * 100) + '% · ' + esc(sc.wx.name) + ' 기준</span></div></div>' +
-      '<div class="card"><h4>공사 기간은 이렇게 구성됩니다</h4>' + C.parts(sc) +
-      '<div class="tblwrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>구성</th><th class="num">일수</th><th class="num">비중</th></tr></thead><tbody>' + rows + '</tbody><tfoot><tr><th scope="row">전체</th><td class="num">' + int(sc.total) + '일</td><td class="num">100%</td></tr></tfoot></table></div>' +
-      '<p class="cap">국토교통부 「공공 건설공사의 공사기간 산정기준」의 틀(준비기간 + 작업일수 + 비작업일수 + 정리기간)로 계산했습니다. 빠른 경우와 늦은 경우는 층당 골조 작업일수만 바꿔 본 값입니다. ' + bench + '</p></div>' +
-      '<div class="card"><h4>달마다 일하지 못하는 날</h4>' + C.nonwork(sc) +
-      '<p class="cap">' + esc(sc.wx.name) + ' 지점의 최근 10년(2015~2024) 월평균 일수입니다(국토교통부 가이드라인 부록 3' + (sc.wx.ref ? ', 부록에 이 도시가 없어 가장 가까운 ' + esc(sc.wx.ref) + ' 지점 값' : '') + '). ' + how + '. 그 달의 주된 공종에 따라 세는 기상이 다릅니다: 토공·기초·외장은 비 5 mm 이상·일최고 0℃ 이하·눈 5 cm 이상·순간풍속 15 m/s 이상인 날, 골조(콘크리트)는 비 3 mm 이상과 체감온도 33℃ 이상인 날까지 셉니다. 실내 마감은 기상의 영향을 받지 않는 것으로 보았습니다. 준비기간과 정리기간에는 비작업일을 따로 더하지 않습니다.</p>' +
-      '<details class="fold" style="margin-top:10px"><summary>달별 표로 보기</summary><div class="tblwrap" style="border:0;max-height:300px;overflow:auto"><table class="tbl"><thead><tr><th>월</th><th>주된 공종</th><th class="num">일요일</th><th class="num">공휴일</th><th class="num">기상</th><th class="num">겹침</th><th class="num">8일까지 보충</th><th class="num">비작업일</th><th>그 달의 공휴일</th></tr></thead><tbody>' + calRows + '</tbody></table></div></details></div>' +
-      methodCards() +
-      '<div class="card"><h4>공정표</h4>' + C.gantt(sc) + '<p class="cap">왼쪽 3D 화면 아래의 재생 단추를 누르면 이 순서대로 건물이 올라갑니다. 세로선이 현재 시점입니다. 막대 길이는 비작업일을 포함한 달력 기준입니다.</p></div>' +
-      checkCards(res.bd) + buildBasis();
+      wizard(parts);
     updateTimeline();
   }
   function buildBasis() {
@@ -823,8 +860,10 @@
       if (V.ok()) V.showSite(id === 'site');
       if (id === 'site') SM.show();
       document.querySelectorAll('#tabs a').forEach((a) => { if (a.dataset.tab === id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-      if (tabShown !== id) enterTab(id);
+      const fresh = tabShown !== id;
+      if (fresh) enterTab(id);
       tabShown = id;
+      if (fresh && id === 'build' && res && time == null) wzPlay();
       updateTimeline();
     };
     if (!fromHash) { try { history.replaceState(null, '', '#' + t); } catch (e) { location.hash = t; } }
@@ -856,7 +895,7 @@
   // ───────── 화면 다듬기: 챕터 머리, 판정 집계, 설명 접기 ─────────
   const CH = { plan: ['01', '계획안'], site: ['02', '대지 분석'], law: ['03', '법규'], structure: ['04', '구조'], build: ['05', '시공·공정'], cost: ['06', '공사비'], saving: ['07', '절감'], risk: ['08', '위험'] };
   // 긴 제목 → 열쇠말
-  const SHORT = { '모델에서 읽은 값': '모델 값', '공사 기간은 이렇게 구성됩니다': '기간 구성', '달마다 일하지 못하는 날': '월별 비작업일', '단계별 공법 고르기': '공법', '이 금액이 어느 수준인지': '수준 비교', '직접비는 어디에 쓰이나': '직접비 구성', '직접비에서 총공사비까지': '총공사비 구성', '무엇이 공사비를 얼마나 흔드는가': '변동 요인', '모두 합쳤을 때의 분포': '합산 분포', '사유별 가능성과 생겼을 때의 평균 일수': '지연 사유', '공사비가 달라지는 폭': '공사비 변동', '공기가 늦어지는 사유': '공기 지연', '고른 공법이 위험에 준 영향': '공법의 영향', '지을 수 있는 최대 규모': '최대 규모', '건축선과 건축 가능 영역': '건축선 · 건축 가능 영역', '대지에 딸린 의무': '대지 의무', '법으로 정한 구조 절차와 기준': '구조 법규', '구조 형식별 경제 스팬과 이 계획안': '경제 스팬', '기준층 층고 구성': '층고 구성', '용도지역에서 지을 수 있는 용도인가': '허용 용도', '대지 안의 공지(경계에서 띄울 거리)': '대지 안의 공지', '일조 높이 제한(정북 방향)': '일조 높이 제한', '높이·층수·면적을 세는 방법': '산정 방법', '겹쳐 지정된 지역·지구': '지역·지구', '갖춰야 하는 소방시설': '소방시설', '장애인·노인·임산부 등 편의시설': '편의시설', '에너지 절약과 제로에너지건축물': '에너지', '허가 전에 거치는 심의와 평가': '심의·평가', '높은 층고의 거푸집·동바리': '거푸집·동바리', '긴 스팬·캔틸레버의 시공 방법': '긴 스팬·캔틸레버', '지하 굴착과 흙막이': '굴착·흙막이', '용도와 구조 형식의 궁합': '용도와 구조', '부재별 단면(대표 부재 밖)': '그 밖의 부재', '기둥의 수직 연속성(전이)': '기둥 연속성', '캔틸레버(내민 구조)': '캔틸레버', '횡력 저항(바람·지진)': '횡력 저항', '평면·입면의 정형성': '정형성', '층고 구성과 천장고': '층고·천장고', '층수·높이와 구조 형식': '층수·높이' };
+  const SHORT = { '모델에서 읽은 값': '모델 값', '공사 기간은 이렇게 구성됩니다': '기간 구성', '달마다 일하지 못하는 날': '월별 비작업일', '단계별 공법 고르기': '공법', '이 금액이 어느 수준인지': '수준 비교', '직접비는 어디에 쓰이나': '직접비 구성', '직접비에서 총공사비까지': '총공사비 구성', '무엇이 공사비를 얼마나 흔드는가': '변동 요인', '모두 합쳤을 때의 분포': '합산 분포', '사유별 가능성과 생겼을 때의 평균 일수': '지연 사유', '공사비가 달라지는 폭': '공사비 변동', '공기가 늦어지는 사유': '공기 지연', '고른 공법이 위험에 준 영향': '공법의 영향', '지을 수 있는 최대 규모': '최대 규모', '건축선과 건축 가능 영역': '건축선 · 건축 가능 영역', '대지에 딸린 의무': '대지 의무', '법으로 정한 구조 절차와 기준': '구조 법규', '구조 형식별 경제 스팬과 이 계획안': '경제 스팬', '기준층 층고 구성': '층고 구성', '용도지역에서 지을 수 있는 용도인가': '허용 용도', '대지 안의 공지(경계에서 띄울 거리)': '대지 안의 공지', '일조 높이 제한(정북 방향)': '일조 높이 제한', '높이·층수·면적을 세는 방법': '산정 방법', '겹쳐 지정된 지역·지구': '지역·지구', '갖춰야 하는 소방시설': '소방시설', '장애인·노인·임산부 등 편의시설': '편의시설', '에너지 절약과 제로에너지건축물': '에너지', '허가 전에 거치는 심의와 평가': '심의·평가', '높은 층고의 거푸집·동바리': '거푸집·동바리', '긴 스팬·캔틸레버의 시공 방법': '긴 스팬·캔틸레버', '지하 굴착과 흙막이': '굴착·흙막이', '용도와 구조 형식의 궁합': '용도와 구조', '부재별 단면(대표 부재 밖)': '그 밖의 부재', '기둥의 수직 연속성(전이)': '기둥 연속성', '캔틸레버(내민 구조)': '캔틸레버', '횡력 저항(바람·지진)': '횡력 저항', '평면·입면의 정형성': '정형성', '층고 구성과 천장고': '층고·천장고', '층수·높이와 구조 형식': '층수·높이', '장애인 등 편의시설': '편의시설', '지역·지구 추가 규제': '지역·지구', '부재별 단면 계산표': '부재 계산', '하중과 단면력': '하중', '구조 관련 법규': '구조 법규', '피난·방화·승강기': '피난·방화', '대지 위치 지도': '위치', '대지 경계와 도로': '경계·도로', '용도지역과 규모': '용도지역', '건축선 · 건축 가능 영역': '건축선', '모델 · 도면 올리기': '올리기', '심의와 평가': '심의·평가' };
   const openRows = new Set(); // 펼쳐 둔 줄(다시 그려도 유지)
   let polishing = false, polishRaf = 0, panelObs = null;
   function foldNote(p, label) {
@@ -868,7 +907,7 @@
   function polish(id) {
     const t = $('tab-' + id);
     if (!t) return;
-    t.querySelectorAll('h3, h4').forEach((h) => { const s = SHORT[h.textContent.trim()]; if (s) h.textContent = s; });
+    t.querySelectorAll('h3, h4').forEach((h) => { const x = h.textContent.trim(); let s = SHORT[x]; if (!s) { const m = x.match(/^실적 수치가 있는 항목 (\d+)가지$/) || x.match(/^자료가 없어 등급으로만 본 항목 (\d+)가지$/); if (m) s = (x[0] === '실' ? '실적 기반 ' : '등급 평가 ') + m[1]; } if (s) h.textContent = s; });
     // 챕터 머리: 번호·이름, 판정 집계(재검토·확인·적합·안내)와 비율 막대, 요약 문장은 접어서
     let head = t.querySelector(':scope > .ch-head');
     if (!head) { head = document.createElement('header'); head.className = 'ch-head'; t.insertBefore(head, t.firstChild); }
@@ -911,10 +950,88 @@
     if (!next) { next = document.createElement('a'); next.className = 'ch-next'; next.href = '#' + nx; next.setAttribute('data-go', nx); next.innerHTML = '<small>' + (i === TABS.length - 1 ? '처음으로' : '다음') + '</small><b>' + CH[nx][0] + ' ' + CH[nx][1] + ' <i>→</i></b>'; }
     if (t.lastElementChild !== next) t.appendChild(next);
   }
+  // ───────── 챕터 안을 한 쪽씩: 구획마다 한 쪽, '확인 · 다음'으로 넘긴다 ─────────
+  const pgCur = {}, pgDone = {}, pgPages = {}; // 챕터별 지금 쪽 제목, 확인한 쪽 제목들, 쪽 목록
+  const titleOf = (h) => (h ? (h.firstChild && h.firstChild.nodeType === 3 ? h.firstChild.textContent : h.textContent).trim() : '');
+  function pageScan(t) {
+    const pages = []; let cur = null, inSec = false;
+    const holders = new Set();
+    // 구획 제목이나 카드를 품은 묶음 상자는 풀어서 그 안의 것을 하나씩 본다
+    t.querySelectorAll('h3.sec, .card, .sv, .checks, .drop').forEach((h) => { if (h.parentNode.closest('details, .card, .chk-card, .wz, .checks, .sv')) return; let p = h.parentNode; while (p && p !== t) { holders.add(p); p = p.parentNode; } });
+    const start = (title) => { cur = { title: SHORT[title] || title || '검토 항목', els: [] }; pages.push(cur); };
+    const walk = (node) => {
+      for (const el of Array.from(node.children)) {
+        const c = el.classList;
+        if (c.contains('ch-head') || c.contains('pg-rail') || c.contains('pg-prog') || c.contains('pg-nav') || c.contains('ch-next') || c.contains('tiles') || c.contains('lead')) continue;
+        if (holders.has(el) || (el.matches('.checks') && el.querySelector(':scope > .sv'))) { walk(el); continue; }
+        if (el.matches('h3.sec')) { start(titleOf(el)); inSec = true; cur.els.push(el); continue; }
+        if (!inSec && el.matches('.card, .sv, .checks, .drop')) { start(el.matches('.checks') ? '검토 항목' : titleOf(el.querySelector('h4, h2'))); cur.els.push(el); continue; }
+        if (!cur) start('개요');
+        cur.els.push(el);
+      }
+    };
+    walk(t);
+    // 내용이 없는 쪽은 다음 쪽에 붙인다
+    const has = (el) => el.textContent.trim() !== '' || !!el.querySelector('svg, canvas, img, input, select');
+    for (let i = 0; i < pages.length; i++) { if (pages[i].els.some(has)) continue; const to = pages[i + 1] || pages[i - 1]; if (!to) break; to.els = pages[i + 1] ? pages[i].els.concat(to.els) : to.els.concat(pages[i].els); pages.splice(i, 1); i--; }
+    // 같은 제목이 겹치면 번호를 붙인다
+    const seen = {}; for (const p of pages) { seen[p.title] = (seen[p.title] || 0) + 1; if (seen[p.title] > 1) p.title += ' ' + seen[p.title]; }
+    for (const p of pages) { p.n = { bad: 0, warn: 0, ok: 0 }; for (const el of p.els) { const cs = el.matches('.chk-card') ? [el] : Array.from(el.querySelectorAll('.chk-card')); for (const cc of cs) { const pl = cc.querySelector('.chk-head .pill'); if (pl) { if (pl.classList.contains('is-bad')) p.n.bad++; else if (pl.classList.contains('is-warn')) p.n.warn++; else if (pl.classList.contains('is-ok')) p.n.ok++; } } } }
+    return pages;
+  }
+  function pager(id, t) {
+    let rail = t.querySelector(':scope > .pg-rail'), prog = t.querySelector(':scope > .pg-prog'), nav = t.querySelector(':scope > .pg-nav');
+    const pages = id === 'build' ? [] : pageScan(t);
+    pgPages[id] = pages;
+    if (pages.length < 2) { if (rail) rail.remove(); if (prog) prog.remove(); if (nav) nav.remove(); t.classList.remove('is-paged'); t.querySelectorAll('.pg-off').forEach((el) => el.classList.remove('pg-off')); return; }
+    t.classList.add('is-paged');
+    if (!rail) { rail = document.createElement('nav'); rail.className = 'pg-rail wz-rail'; rail.setAttribute('aria-label', '이 챕터에서 차례로 볼 것'); prog = document.createElement('div'); prog.className = 'pg-prog wz-prog'; prog.setAttribute('aria-hidden', 'true'); prog.innerHTML = '<i></i>'; nav = document.createElement('div'); nav.className = 'pg-nav wz-nav'; }
+    // 자리: 머리(와 큰 숫자 줄) 바로 아래에 차례, 맨 아래에 이전·다음
+    let anchor = t.querySelector(':scope > .ch-head'); const tl = anchor && anchor.nextElementSibling; if (tl && tl.classList.contains('tiles')) anchor = tl; else { const l2 = tl && tl.classList.contains('lead') ? tl.nextElementSibling : null; if (l2 && l2.classList.contains('tiles')) anchor = l2; }
+    if (anchor && anchor.nextElementSibling !== rail) anchor.after(rail);
+    if (rail.nextElementSibling !== prog) rail.after(prog);
+    const next = t.querySelector(':scope > .ch-next');
+    if (next ? next.previousElementSibling !== nav : t.lastElementChild !== nav) { if (next) t.insertBefore(nav, next); else t.appendChild(nav); }
+    let k = pages.findIndex((p) => p.title === pgCur[id]); if (k < 0) k = 0;
+    pgCur[id] = pages[k].title;
+    const done = pgDone[id] || (pgDone[id] = new Set());
+    pages.forEach((p, i) => p.els.forEach((el) => el.classList.toggle('pg-off', i !== k)));
+    const no = (n) => String(n + 1).padStart(2, '0'), N = pages.length;
+    const stat = (p) => (p.n.bad ? '재검토 ' + p.n.bad : p.n.warn ? '확인 ' + p.n.warn : p.n.ok ? '적합 ' + p.n.ok : '');
+    const sig = k + '|' + pages.map((p) => p.title + ':' + p.n.bad + ',' + p.n.warn + ',' + p.n.ok + (done.has(p.title) ? 'd' : '')).join('|');
+    if (rail.dataset.sig !== sig) {
+      rail.dataset.sig = sig;
+      rail.innerHTML = pages.map((p, i) => '<button type="button" data-pg-go="' + i + '" class="' + (i === k ? 'is-cur ' : '') + (done.has(p.title) ? 'is-done ' : '') + (p.n.bad || p.n.warn ? 'is-alt' : '') + '"' + (i === k ? ' aria-current="step"' : '') + '><small>' + no(i) + '</small><b>' + esc(p.title) + '</b>' + (stat(p) ? '<em>' + stat(p) + '</em>' : '') + '</button>').join('');
+      prog.firstChild.style.width = ((k + 1) / N * 100).toFixed(1) + '%';
+      const ti = TABS.indexOf(id), nx = TABS[(ti + 1) % TABS.length];
+      nav.innerHTML = '<button type="button" class="btn" data-pg-go="' + (k - 1) + '"' + (k === 0 ? ' disabled' : '') + '>← 이전</button><span class="pg-count">' + no(k) + ' / ' + no(N - 1) + '</span>' +
+        '<button type="button" class="btn btn-primary" data-pg-next="1">확인 · 다음 ' + esc(k + 1 < N ? pages[k + 1].title : CH[nx][0] + ' ' + CH[nx][1]) + ' →</button>';
+      const cur = rail.querySelector('.is-cur'); if (cur && rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, cur.offsetLeft - 60);
+    }
+  }
+  function pgGo(id, n, confirm) {
+    const pages = pgPages[id] || [], t = $('tab-' + id);
+    if (!pages.length || !t) return;
+    const k = Math.max(0, pages.findIndex((p) => p.title === pgCur[id]));
+    if (confirm) (pgDone[id] || (pgDone[id] = new Set())).add(pages[k].title);
+    if (n >= pages.length) { polishAll(); showTab(TABS[(TABS.indexOf(id) + 1) % TABS.length]); return; }
+    const to = Math.max(0, n);
+    pgCur[id] = pages[to].title;
+    polishAll();
+    // 새 쪽의 내용이 옆에서 밀려 들어온다
+    if (!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      const els = (pgPages[id][to] || { els: [] }).els;
+      els.forEach((el, i) => { el.style.setProperty('--i', Math.min(i, 10)); el.classList.remove('pg-in', 'pg-back'); void el.offsetWidth; el.classList.add(to >= k ? 'pg-in' : 'pg-back'); });
+      setTimeout(() => els.forEach((el) => el.classList.remove('pg-in', 'pg-back')), 1500);
+    }
+    const pn = $('panel'), rail = t.querySelector(':scope > .pg-rail');
+    if (pn && rail) { const r = rail.getBoundingClientRect(), pr = pn.getBoundingClientRect(); if (r.top < pr.top + 40 || r.top > pr.bottom - 200) pn.scrollTop += r.top - pr.top - 56; }
+    if (id === 'site') SM.show();
+  }
   function polishAll() {
     if (polishing) return;
     polishing = true;
-    try { for (const id of TABS) polish(id); } catch (e) { if (window.console) console.warn('polish', e); }
+    try { for (const id of TABS) { polish(id); pager(id, $('tab-' + id)); } } catch (e) { if (window.console) console.warn('polish', e); }
     if (panelObs) panelObs.takeRecords();
     polishing = false;
   }
@@ -930,6 +1047,7 @@
       c.classList.toggle('is-open', open);
       const hd = c.querySelector(':scope > .chk-head, :scope > .sv-head'); if (hd) hd.setAttribute('aria-expanded', String(open));
     };
+    p.addEventListener('click', (e) => { const g = e.target.closest && e.target.closest('[data-pg-go],[data-pg-next]'); if (g) { const tb = g.closest('.tab'), id = tb ? tb.id.replace('tab-', '') : ''; if (id) { const pages = pgPages[id] || [], k = Math.max(0, pages.findIndex((x) => x.title === pgCur[id])); if (g.hasAttribute('data-pg-next')) pgGo(id, k + 1, true); else pgGo(id, +g.getAttribute('data-pg-go'), false); } return; } });
     p.addEventListener('click', (e) => { const hd = e.target.closest && e.target.closest('.chk-head, .mth-head, .sv-head'); if (hd && !e.target.closest('a, button, input, select, label')) toggle(hd); });
     p.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && (e.target.classList.contains('chk-head') || e.target.classList.contains('sv-head'))) { e.preventDefault(); toggle(e.target); } });
     polishAll();
@@ -1232,14 +1350,33 @@
       playStage(st); // 고른 공법으로 그 단계를 바로 재생
     });
     $('tab-build').addEventListener('click', (e) => {
-      const b = e.target.closest && e.target.closest('[data-mplay]');
-      if (b) playStage(b.getAttribute('data-mplay'));
+      const c = e.target.closest && e.target.closest('[data-mplay],[data-wz-go],[data-wz-next],[data-wz-opt]');
+      if (!c || !res) return;
+      if (c.hasAttribute('data-mplay')) { playStage(c.getAttribute('data-mplay')); return; }
+      if (c.hasAttribute('data-wz-go')) { wzGo(+c.getAttribute('data-wz-go'), false); return; }
+      if (c.hasAttribute('data-wz-next')) { wzGo(wzIndex() + 1, true); return; }
+      wzPick(c.getAttribute('data-wz-opt'));
     });
+    $('tab-build').addEventListener('keydown', (e) => {
+      const c = e.target.closest && e.target.closest('[data-wz-opt]');
+      if (!c || !res) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); wzPick(c.getAttribute('data-wz-opt')); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const all = Array.from(c.parentNode.querySelectorAll('[data-wz-opt]')), n = all.indexOf(c) + (e.key === 'ArrowDown' ? 1 : -1); if (all[n]) all[n].focus(); }
+    });
+    // 공법을 고르면 기간·공사비를 다시 계산하고 그 공법으로 그 공정을 다시 재생한다
+    function wzPick(id) {
+      const L = wzList(), it = L[wzIndex()];
+      if (!it || !id || !it.opts.some((o) => o.id === id)) return;
+      const st = it.stage.id;
+      if (it.id !== id) { S.methods[st] = id === it.rec.id ? 'auto' : id; save(); recompute('none'); }
+      const el = document.querySelector('#tab-build [data-wz-opt="' + id + '"]'); if (el) el.focus({ preventScroll: true });
+      playStage(st);
+    }
     $('simPhases').addEventListener('click', (e) => {
       const b = e.target.closest && e.target.closest('[data-phase]');
       if (b) playPhase(b.getAttribute('data-phase'));
     });
-    $('tab-build').addEventListener('click', (e) => { if (e.target.id === 'mReset') { S.methods = {}; save(); recompute('none'); } });
+    $('tab-build').addEventListener('click', (e) => { if (e.target.id === 'mReset') { S.methods = {}; mDone.clear(); save(); recompute('none'); } });
     const onLaw = debounce(() => {
       const ord0 = S.law.ord;
       document.querySelectorAll('[data-law]').forEach((el) => { S.law[el.dataset.law] = el.type === 'checkbox' ? el.checked : el.value; });
