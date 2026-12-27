@@ -17,13 +17,13 @@
   // ───────────── 1. 객체별 기하 통계 + 건물의 주 방향 ─────────────
   function prep(model) {
     const objs = model.objects;
-    const hist = new Float64Array(90);
+    const hist = new Float64Array(90), hang = new Float64Array(90); // 방향별 면적, 그 방향 칸 안의 각도 합(면적 가중)
     let tris = 0;
     for (const o of objs) {
       const p = o.pos, n = p.length - (p.length % 9);
       let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
       const ox = n ? p[0] : 0, oz = n ? p[2] : 0;
-      let sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0, proj = 0, sgn = 0;
+      let sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0, wsum = 0, proj = 0, sgn = 0;
       for (let i = 0; i < n; i += 9) {
         const ax = p[i], ay = p[i + 1], az = p[i + 2], bx = p[i + 3], by = p[i + 4], bz = p[i + 5], cx = p[i + 6], cy = p[i + 7], cz = p[i + 8];
         if (ax < x0) x0 = ax; if (bx < x0) x0 = bx; if (cx < x0) x0 = cx;
@@ -33,19 +33,22 @@
         if (az < z0) z0 = az; if (bz < z0) z0 = bz; if (cz < z0) z0 = cz;
         if (az > z1) z1 = az; if (bz > z1) z1 = bz; if (cz > z1) z1 = cz;
         const lax = ax - ox, laz = az - oz, lbx = bx - ox, lbz = bz - oz, lcx = cx - ox, lcz = cz - oz;
-        sx += lax + lbx + lcx; sz += laz + lbz + lcz;
-        sxx += lax * lax + lbx * lbx + lcx * lcx; szz += laz * laz + lbz * lbz + lcz * lcz; sxz += lax * laz + lbx * lbz + lcx * lcz;
         const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
         const a2 = Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (a2 < 1e-9) continue;
+        // 평면 위 퍼짐(공분산)은 꼭짓점 개수가 아니라 면의 넓이로 가중한다. 삼각형을 어떻게 나눴는지에 따라 주 방향이 틀어지지 않게.
+        // 삼각형 위 적분: ∫x = A·(Σx)/3, ∫x² = A·(Σx² + (Σx)²)/12
+        { const w = a2 / 2, tx = lax + lbx + lcx, tz = laz + lbz + lcz;
+          sx += w * tx / 3; sz += w * tz / 3; wsum += w;
+          sxx += w * (lax * lax + lbx * lbx + lcx * lcx + tx * tx) / 12; szz += w * (laz * laz + lbz * lbz + lcz * lcz + tz * tz) / 12; sxz += w * (lax * laz + lbx * lbz + lcx * lcz + tx * tz) / 12; }
         proj += Math.abs(ny); sgn += ny;
         if (Math.abs(ny) < 0.3 * a2) {
           let ang = Math.atan2(nz, nx) % HALF;
           if (ang < 0) ang += HALF;
           let b = Math.floor(ang / HALF * 90);
           if (b > 89) b = 89;
-          hist[b] += a2;
+          hist[b] += a2; hang[b] += a2 * ang;
         }
       }
       o.tris = n / 9;
@@ -55,7 +58,7 @@
       // 닫힌 입체는 윗면과 아랫면이 겹쳐 투영되므로 절반, 한 겹짜리 면은 그대로.
       // 위·아래 방향 면적이 상쇄되는 정도로 닫힘 여부를 가린다.
       o.proj = proj * 0.25 * (1 + (proj > 0 ? Math.abs(sgn) / proj : 0));
-      o._cov = { ox, oz, sx, sz, sxx, szz, sxz, cnt: n / 3 };
+      o._cov = { ox, oz, sx, sz, sxx, szz, sxz, cnt: wsum };
     }
     // 주 방향: 수직면 법선의 방향 분포에서 가장 두드러진 각
     let total = 0, best = 0, bi = 0;
@@ -68,9 +71,10 @@
     let G = 0, irrFaces = 0;
     if (total > 0) {
       let ws = 0, wsum = 0, near = 0;
-      for (let k = -3; k <= 3; k++) { const w = hist[(bi + k + 90) % 90]; ws += w * (bi + k + 0.5); wsum += w; }
+      // 칸의 가운데 각이 아니라 칸 안 면들의 실제 각도 평균을 쓴다(축에 나란한 건물이 0.5° 틀어지지 않게)
+      for (let k = -3; k <= 3; k++) { const j = (bi + k + 90) % 90, w = hist[j]; if (w <= 0) continue; ws += hang[j] + w * (bi + k < 0 ? -HALF : bi + k > 89 ? HALF : 0); wsum += w; }
       for (let k = -8; k <= 8; k++) near += hist[(bi + k + 90) % 90];
-      G = wsum > 0 ? (ws / wsum) / 90 * HALF : 0;
+      G = wsum > 0 ? ws / wsum : 0;
       if (G > HALF / 2) G -= HALF;
       irrFaces = clamp(1 - near / total, 0, 1);
     }
@@ -109,59 +113,89 @@
   }
 
   // ───────────── 2. 요소 분류 ─────────────
+  // 도면층·객체 이름의 낱말로 부재를 가린다. 위에서부터 먼저 맞는 것을 쓴다.
+  // 영어 약어(COLS·FNDN·FLOR·GLAZ·STRS·HRAL·CLNG 등)는 AIA CAD 도면층 지침의 낱말이고, Revit이 DWG로 내보낼 때 쓰는 이름이다.
+  // 한 글자 구조 부호(C1·G1·B1·S1)는 'B1 = 지하 1층'처럼 뜻이 겹쳐 쓰지 않는다.
+  const T = (w) => '(^|[^a-z])(' + w + ')([^a-z]|$)'; // 앞뒤가 영문자가 아닌 낱말
   const KEY = [
-    ['exclude', /(terrain|topo|context|surround|tree|plant|car\b|vehicle|people|person|human|furni|entourage|지형|주변|수목|나무|차량|사람|가구|배경)/i],
+    // 건물이 아닌 것: 주변·조경·사람·가구, 도면 요소
+    ['exclude', new RegExp('(terrain|topo|context|surround|neighbo|entourage|tree|shrub|landscap|lawn|grass|vehicle|people|person|human|furni|casework|cabinet|appliance|annotation|dimension|centerline|hatch|underlay|floor\\s*plan|site\\s*plan|' +
+      T('plants?(?!\\s*room)|planter|planting|cars?|dims?|text|grids?|axis|axes|anno|furn|plnt|cswk|road|street|sidewalk|image|jpe?g|png') +
+      '|지형|주변|인접\\s*(건물|대지)|수목|나무|식재|조경|잔디|차량|자동차|사람|인물|가구|집기|치수|문자|주석|그리드|축선|중심선|해치|도곽|배경|도로|보도|평면도|입면도|단면도|배치도|이미지)', 'i')],
     // 대지 경계: 건물 계산에서는 빼고 대지 분석에서 읽는다
     ['site', /((^|[^a-z])(site|lot|parcel)([^a-z]|$)|ifcsite|대지|부지|필지|지적)/i],
-    ['column', /(column|pillar|\bcol\b|기둥)/i],
-    ['beam', /(beam|girder|joist|truss|brace|거더|트러스|가새|(^|[\s_\-:/])보($|[\s_\-:/\d]))/i],
-    ['slab', /(slab|floor|deck|슬래브|슬라브|바닥)/i],
-    ['roof', /(roof|지붕)/i],
-    ['found', /(found|footing|pile|\bmat\b|기초|파일|말뚝)/i],
-    ['stair', /(stair|ramp|step|계단|경사로|램프)/i],
-    ['env', /(glass|glaz|curtain|window|mullion|fa[cç]ade|louver|louvre|panel|clad|skin|유리|창호|창문|커튼월|외장|외피|루버|패널|멀리언)/i],
-    ['wall', /(wall|core|벽|코어)/i],
+    // 구조가 아닌 마감·개구부·난간: '벽 단열', '바닥 마감', '계단 난간'처럼 구조 낱말과 함께 나와도 구조로 보지 않는다
+    ['other', new RegExp('(railing|handrail|guardrail|balust|ceiling|flooring|finish|insulat|plaster|gypsum|membrane|waterproof|carpet|' +
+      T('doors?|hral|clng|paint(ing|ed)?|tiles?') +
+      '|난간|핸드레일|천장|천정|도어|출입문|방화문|^문$|마감|단열|미장|석고|방수|도장|타일)', 'i')],
+    ['column', new RegExp('(column|pillar|' + T('cols?|posts?') + '|기둥)', 'i')],
+    ['slab', /fram[\s_\-:]+deck/i],
+    ['beam', new RegExp('(beam|girder|joist|truss|rafter|purlin|lintel|bracing|framing|' + T('braces?|fram|jois|brac') + '|거더|트러스|가새|브레이스|서까래|구조\\s*프레임|큰\\s*보|작은\\s*보|테두리\\s*보|(^|[\\s_\\-:/])보($|[\\s_\\-:/\\d]))', 'i')],
+    ['stair', new RegExp('(stair|' + T('ramps?|steps?|strs') + '|계단|경사로|램프)', 'i')],
+    ['slab', new RegExp('(slab|floor|' + T('decks?|decking|flor') + '|슬래브|슬라브|바닥|데크)', 'i')],
+    ['roof', /((^|[^p])roof|지붕|옥상)/i],
+    ['found', new RegExp('(foundation|footing|' + T('fndn|ftng|piles?|raft') + '|기초|말뚝|파일)', 'i')],
+    ['env', new RegExp('(glass|glaz|curtain\\s*(wall|panel|system|grid)|curtainwall|window|mullion|fa[cç]ade|louver|louvre|panel|clad|' + T('skin|sash') + '|유리|창호|창문|창틀|^창$|커튼월|커튼\\s*패널|외장|외피|루버|패널|멀리언|새시|샤시|샷시)', 'i')],
+    ['wall', /(wall|core|partition|벽|코어|칸막이|파티션)/i],
+    // 설비·기기: 구조 낱말이 없을 때만('강관 기둥'은 기둥)
+    ['other', new RegExp('(' + T('ducts?|pipes?|piping|hvac|mep|plumbing|sprinklers?|eqpm|fixt|lite') + '|lighting|fixture|equipment|sanitary|덕트|배관|위생기구|조명기구|스프링클러)', 'i')],
     ['mass', /(mass|volume|매스|볼륨)/i]
   ];
   function hintCat(text) {
     if (!text) return null;
-    for (const [cat, re] of KEY) if (re.test(text)) return cat;
+    const t = String(text).trim();
+    for (const [cat, re] of KEY) if (re.test(t)) return cat;
     return null;
   }
-  function guessCat(o) {
+  // 알아본 방법: type(파일이 알려 준 종류) · name(도면층·객체 이름) · shape(모양으로 추정) · none(알 수 없음)
+  function guess(o) {
+    if (o.cat) return { cat: o.cat, by: 'type' };
     const hint = hintCat(o.layer) || hintCat(o.name);
-    if (hint) return hint;
+    if (hint) return { cat: hint, by: 'name' };
     const h = o.h, L = o.len, t = o.thk;
-    if (h <= 0.9 && t >= 1.2 && L >= 1.5 && o.proj >= 2) return 'slab';
-    if (h >= 1.8 && L <= 1.8 && t >= 0.1 && L / Math.max(t, 0.01) <= 4.5) return 'column';
-    if (h >= 1.5 && t < 0.07 && L >= 0.6) return 'env';
-    if (h >= 1.8 && t <= 0.9 && L >= 1.0 && L / Math.max(t, 0.01) >= 2.5) return 'wall';
-    if (h <= 1.8 && t <= 1.2 && L >= 2.0 && L / Math.max(t, h) >= 3) return 'beam';
-    if (h >= 2.5 && t >= 3) return 'mass';
-    return 'other';
+    let c = 'other';
+    if (h <= 0.9 && t >= 1.2 && L >= 1.5 && o.proj >= 2) c = 'slab';
+    else if (h >= 1.8 && L <= 1.8 && t >= 0.1 && L / Math.max(t, 0.01) <= 4.5) c = 'column';
+    else if (h >= 1.5 && t < 0.07 && L >= 0.6) c = 'env';
+    else if (h >= 1.8 && t <= 0.9 && L >= 1.0 && L / Math.max(t, 0.01) >= 2.5) c = 'wall';
+    else if (h <= 1.8 && t <= 1.2 && L >= 2.0 && L / Math.max(t, h) >= 3) c = 'beam';
+    else if (h >= 2.5 && t >= 3) c = 'mass';
+    return { cat: c, by: c === 'other' ? 'none' : 'shape' };
   }
+  function guessCat(o) { return guess(o).cat; }
   function layerKey(o) { return o.layer || '(레이어 없음)'; }
-  function assignCats(model, catMap) {
-    catMap = catMap || {};
-    for (const o of model.objects) {
-      const m = catMap[layerKey(o)];
-      o.auto = o.cat || guessCat(o);
-      o.c = m && m !== 'auto' ? m : o.auto;
-    }
+  // catMap: 도면층 이름 → 분류, objMap: 객체 번호 → 분류(3D 화면에서 하나씩 고친 것, 도면층보다 먼저)
+  function assignCats(model, catMap, objMap) {
+    catMap = catMap || {}; objMap = objMap || {};
+    model.objects.forEach((o, i) => {
+      const g = guess(o), one = objMap[i], m = catMap[layerKey(o)];
+      o.i = i; o.auto = g.cat; o.by = g.by;
+      if (one && one !== 'auto') { o.c = one; o.src = 'user'; }
+      else if (m && m !== 'auto') { o.c = m; o.src = 'user'; }
+      else { o.c = o.auto; o.src = o.by; }
+    });
   }
   function layersOf(model) {
     const map = new Map();
     for (const o of model.objects) {
       const k = layerKey(o);
       let e = map.get(k);
-      if (!e) map.set(k, e = { key: k, count: 0, tris: 0, cats: {} });
+      if (!e) map.set(k, e = { key: k, count: 0, tris: 0, cats: {}, bys: {} });
       e.count++; e.tris += o.tris;
       e.cats[o.auto] = (e.cats[o.auto] || 0) + 1;
+      e.bys[o.by] = (e.bys[o.by] || 0) + 1;
     }
     const out = [...map.values()];
-    for (const e of out) e.auto = Object.keys(e.cats).sort((a, b) => e.cats[b] - e.cats[a])[0];
+    const top = (m) => Object.keys(m).sort((a, b) => m[b] - m[a])[0];
+    for (const e of out) { e.auto = top(e.cats); e.by = top(e.bys); e.mixed = Object.keys(e.cats).length > 1; }
     out.sort((a, b) => b.count - a.count);
     return out;
+  }
+  // 알아본 방법별 객체 수(대지·제외는 빼고 센다)
+  function recogOf(model) {
+    const r = { total: 0, type: 0, name: 0, shape: 0, none: 0, user: 0 };
+    for (const o of model.objects) { if (!o.tris && o.c !== 'site') continue; r.total++; r[o.src] = (r[o.src] || 0) + 1; }
+    return r;
   }
 
   // ───────────── 3. 단면 래스터(매스 모델의 층 면적) ─────────────
@@ -272,6 +306,41 @@
     return { area: cells * c * c, perim: edges * c * 0.97, r: { u0: ext.u0 + i0 * c, u1: ext.u0 + (i1 + 1) * c, v0: ext.v0 + j0 * c, v1: ext.v0 + (j1 + 1) * c } };
   }
 
+  // 모델에 그린 대지(면)에서 지표면 높이를 읽는다.
+  // 평면을 격자로 나눠 칸마다 가장 높은 면의 높이를 잡고(두께가 있는 덩어리는 윗면만 남는다), 칸들의 가운데 값을 쓴다.
+  // 가운데 값이라 터파기 구덩이처럼 좁게 꺼진 곳에 끌려가지 않는다. 건축법의 가중평균 지표면을 어림한 값이다
+  function groundOf(model) {
+    const site = model.objects.filter((o) => o.c === 'site' && o.tris && o.pos);
+    let z0 = Infinity, z1 = -Infinity, zs = 0, n = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const o of site) { const p = o.pos; for (let i = 0; i < o.tris * 9; i += 3) {
+      const y = p[i + 1]; if (y < z0) z0 = y; if (y > z1) z1 = y; zs += y; n++;
+      if (p[i] < x0) x0 = p[i]; if (p[i] > x1) x1 = p[i]; if (p[i + 2] < y0) y0 = p[i + 2]; if (p[i + 2] > y1) y1 = p[i + 2]; } }
+    if (n < 3) return null;
+    if (z1 - z0 <= 0.3) return { g: zs / n, kind: 'flat', relief: z1 - z0 };
+    const c = Math.max((x1 - x0), (y1 - y0), 1) / 48, W = Math.ceil((x1 - x0) / c) + 1, H = Math.ceil((y1 - y0) / c) + 1;
+    const top = new Float32Array(W * H).fill(-Infinity);
+    const put = (gx, gy, h) => { if (gx >= 0 && gy >= 0 && gx < W && gy < H) { const k = gy * W + gx; if (h > top[k]) top[k] = h; } };
+    for (const o of site) { const p = o.pos; for (let i = 0; i < o.tris * 9; i += 9) {
+      const ax = (p[i] - x0) / c, ay = (p[i + 2] - y0) / c, bx = (p[i + 3] - x0) / c, by = (p[i + 5] - y0) / c, cx = (p[i + 6] - x0) / c, cy = (p[i + 8] - y0) / c;
+      const ah = p[i + 1], bh = p[i + 4], ch = p[i + 7];
+      const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      put(Math.floor((ax + bx + cx) / 3), Math.floor((ay + by + cy) / 3), (ah + bh + ch) / 3);
+      if (Math.abs(den) < 1e-9) continue; // 세로로 선 면
+      const gx0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), gx1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx)));
+      const gy0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), gy1 = Math.min(H - 1, Math.ceil(Math.max(ay, by, cy)));
+      for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
+        const px = gx + 0.5, py = gy + 0.5;
+        const l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / den, l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / den, l3 = 1 - l1 - l2;
+        if (l1 >= -1e-6 && l2 >= -1e-6 && l3 >= -1e-6) put(gx, gy, l1 * ah + l2 * bh + l3 * ch);
+      } } }
+    const hs = []; for (let k = 0; k < top.length; k++) if (top[k] > -Infinity) hs.push(top[k]);
+    if (!hs.length) return { g: zs / n, kind: 'terrain', relief: z1 - z0 };
+    hs.sort((a, b) => a - b);
+    const g = hs[Math.floor(hs.length / 2)];
+    const relief = hs[Math.floor(hs.length * 0.95)] - hs[Math.floor(hs.length * 0.05)];
+    return { g, kind: relief <= 0.3 ? 'box' : 'terrain', relief };
+  }
+
   // ───────────── 4. 계획안 요약 ─────────────
   const BASEMENT_RE = /^\s*(b\s*-?\d|지하|base|basement|keller|ug\b|u\d|sous|cellar|sub|lower\s*level|-\d)/i;
 
@@ -308,7 +377,9 @@
       } else levels.push({ top: t, area: o.proj, ys: t * o.proj, objs: [o], r: { u0: o.r.u0, u1: o.r.u1, v0: o.r.v0, v1: o.r.v1 } });
     }
     const maxA = levels.reduce((m, l) => Math.max(m, l.area), 0);
+    const lvNote = { plates: plates.length, raw: levels.length, small: 0, merged: 0, src: 'slab' };
     levels = levels.filter((l) => l.area >= Math.max(0.08 * maxA, 8));
+    lvNote.small = lvNote.raw - levels.length;
     levels.forEach((l) => { l.y = l.ys / l.area; });
     const merged = [];
     for (const l of levels) {
@@ -320,6 +391,7 @@
         p.r = { u0: Math.min(p.r.u0, l.r.u0), u1: Math.max(p.r.u1, l.r.u1), v0: Math.min(p.r.v0, l.r.v0), v1: Math.max(p.r.v1, l.r.v1) };
       } else merged.push(l);
     }
+    lvNote.merged = levels.length - merged.length;
     levels = merged;
 
     const cols = objs.filter((o) => o.c === 'column');
@@ -350,7 +422,7 @@
       const baseY = vert.length ? Math.min(...vert.map((o) => o.bb.y0)) : yMin;
       if (lv2.length && lv2[0].y - baseY >= 2.0) lv2.unshift({ y: baseY, r: lv2[0].r, objs: [], virtual: true });
       for (const l of lv2) { l.virtual = true; l.area = (l.r.u1 - l.r.u0) * (l.r.v1 - l.r.v0) * 0.92; l.perim = 2 * ((l.r.u1 - l.r.u0) + (l.r.v1 - l.r.v0)); }
-      if (lv2.length >= 2) levels = lv2;
+      if (lv2.length >= 2) { levels = lv2; lvNote.src = 'beam'; }
     }
     // 겹침 없는 층 면적: 슬래브와 그 위 바닥 마감층의 평면 투영을 합친다
     const finPlates = objs.filter((o) => (o.c === 'other' || o.c === 'stair') && o.h <= 0.35 && o.proj >= 8 && o.thk >= 1.5);
@@ -366,6 +438,7 @@
     const mode = levels.length >= 2 ? 'frame' : 'mass';
     let floors = [];
     let gi = 0, roofArea = 0, top = yMax;
+    let glSrc = 'mass', glRef = null; const storeyDiff = [];
 
     if (mode === 'frame') {
       for (let i = 0; i < levels.length - 1; i++) {
@@ -381,22 +454,22 @@
         top = last.y;
         roofArea = last.area;
       }
-      // 지상 1층 찾기
-      let named = -1;
+      // 지상 1층 찾기: 파일의 레벨 이름은 쓰지 않는다(3-나). 직접 입력 → 대지(지표면) 높이 → 높이 0 → 맨 아래 슬래브.
+      // 지하층은 바닥에서 지표면까지의 높이가 그 층 높이의 1/2 이상인 층(건축법 제2조 제1항 제5호)
+      const gr = groundOf(model);
+      const byLaw = (g) => { let k = 0; while (k < floors.length - 1 && g - floors[k].y0 >= 0.5 * (floors[k].y1 - floors[k].y0)) k++; return k; };
+      if (ov.nBelow != null && ov.nBelow !== '' && isFinite(ov.nBelow) && ov.nBelow <= floors.length - 1) { gi = Math.max(0, Math.round(ov.nBelow)); glSrc = 'user'; }
+      else if (gr) { gi = byLaw(gr.g); glSrc = 'site'; glRef = gr.g; }
+      else if (floors[0].y0 <= 1.0) { gi = byLaw(0); glSrc = 'zero'; glRef = 0; }
+      else { gi = 0; glSrc = 'lowest'; }
+      // 파일의 레벨 이름은 대조용으로만 붙인다
       if (model.storeys && model.storeys.length) {
         floors.forEach((f, i) => {
           let bs = null, bd = 0.7;
           for (const st of model.storeys) { const d = Math.abs(st.elevation - f.y0); if (d < bd) { bd = d; bs = st; } }
-          if (bs) { f.storey = bs.name; if (BASEMENT_RE.test(bs.name)) named = i; }
+          if (bs) { f.storey = bs.name; if (BASEMENT_RE.test(bs.name) !== (i < gi)) storeyDiff.push({ i, name: bs.name }); }
         });
       }
-      if (named >= 0) gi = Math.min(named + 1, floors.length - 1);
-      else {
-        let bi = -1, bd = 1.0;
-        floors.forEach((f, i) => { const d = Math.abs(f.y0); if (d <= bd) { bd = d; bi = i; } });
-        if (bi > 0) gi = bi;
-      }
-      if (ov.nBelow != null && ov.nBelow <= floors.length - 1) gi = Math.max(0, Math.round(ov.nBelow));
       floors.forEach((f) => { f.perim = levels[f.lv].perim; });
     } else {
       const fh = ov.fhTyp || use.fh;
@@ -652,6 +725,8 @@
     const envAuto = above.reduce((a, fl) => a + fl.perim * fl.h, 0);
     f.auto = auto;
     f.mode = mode; f.gl = gl; f.angle = G;
+    // 층을 어떻게 알아봤는지: 화면에 그대로 보여 준다
+    f.lv = { src: mode === 'mass' ? 'mass' : lvNote.src, plates: lvNote.plates, small: lvNote.small, merged: lvNote.merged, glSrc, glRef: glRef == null ? null : glRef - gl, glKind: glSrc === 'site' ? groundOf(model).kind : null, storeyDiff, hasStoreys: !!(model.storeys && model.storeys.length) };
     // 대지 분석용: 지상 층별 평면 윤곽, 모델에 그려 온 대지 경계, 정북 방향
     f.plan = ST.outlines(model, floors, gl); f.siteRaw = ST.siteFromModel(model); f.northModel = model.north || 0;
     f.W = Math.min(du, dv) * pScale; f.L = Math.max(du, dv) * pScale;
@@ -726,7 +801,8 @@
     f.wallRatioU = g0.area > 0 ? wu / g0.area : 0; f.wallRatioV = g0.area > 0 ? wv / g0.area : 0;
     f.counts = counts; f.tris = model.tris;
     f.markers = markers;
-    f.floors = floors.map((fl) => ({ i: fl.i, name: fl.name, y0: fl.y0, y1: fl.y1, h: fl.h, area: fl.area, below: fl.below, storey: fl.storey || '' }));
+    f.floors = floors.map((fl) => ({ i: fl.i, name: fl.name, y0: fl.y0, y1: fl.y1, h: fl.h, area: fl.area, below: fl.below, storey: fl.storey || '', guess: !!fl.guess,
+      nSlab: mode === 'frame' && levels[fl.lv] && !levels[fl.lv].virtual ? levels[fl.lv].objs.length : 0 }));
     f.yMin = yMin; f.yMax = yMax;
     f.softStory = above.length >= 3 && auto.fhMax >= 1.5 * auto.fhTyp ? fhMaxF.name : null;
     let setback = null, overhang = null;
@@ -797,7 +873,7 @@
     };
   }
 
-  const api = { prep, assignCats, layersOf, summarize, sampleModel, guessCat, hintCat, box, median, clamp, byId, layerKey };
+  const api = { prep, assignCats, layersOf, recogOf, groundOf, summarize, sampleModel, guessCat, guess, hintCat, box, median, clamp, byId, layerKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BimModel = api;
 })(typeof self !== 'undefined' ? self : this);

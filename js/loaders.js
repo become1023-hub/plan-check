@@ -12,10 +12,10 @@
   const EXPORT_GUIDE = {
     rfa: { app: 'Revit 패밀리', steps: ['패밀리 파일은 건물 모델이 아닙니다. 프로젝트(.rvt)를 열어 파일 > 내보내기 > IFC로 저장한 뒤 올려 주세요.'] },
     dxf: { app: 'DXF', steps: ['DXF 대신 AutoCAD 파일(.dwg)을 그대로 올려 주세요.'] },
-    obj: { app: 'OBJ', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
+    obj: { app: 'OBJ', steps: ['Rhino(.3dm), SketchUp(.skp), Revit(.rvt 또는 내보낸 .ifc), AutoCAD(.dwg) 파일을 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
     dae: { app: 'COLLADA', steps: ['SketchUp 파일은 이제 .skp를 그대로 읽습니다. 내보내지 말고 .skp를 올려 주세요.'] },
-    glb: { app: 'glTF', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
-    gltf: { app: 'glTF', steps: ['이제 Rhino(.3dm), SketchUp(.skp), Revit에서 내보낸 IFC만 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
+    glb: { app: 'glTF', steps: ['Rhino(.3dm), SketchUp(.skp), Revit(.rvt 또는 내보낸 .ifc), AutoCAD(.dwg) 파일을 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
+    gltf: { app: 'glTF', steps: ['Rhino(.3dm), SketchUp(.skp), Revit(.rvt 또는 내보낸 .ifc), AutoCAD(.dwg) 파일을 받습니다. 원본 프로그램의 파일을 그대로 올려 주세요.'] },
     pln: { app: 'ArchiCAD', steps: ['파일 > 다른 이름으로 저장에서 형식을 IFC로 고릅니다.', '저장한 .ifc 파일을 여기에 올립니다.'] },
     gh: { app: 'Grasshopper', steps: ['결과 형상을 Rhino로 굽고(Bake) .3dm으로 저장한 뒤 올려 주세요.'] }
   };

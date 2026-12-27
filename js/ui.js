@@ -10,7 +10,7 @@
   const KEY = 'plancheck.settings.v1';
   const PERSIST = ['use', 'system', 'envelope', 'grade', 'site', 'soil', 'adjacent', 'water', 'start', 'rFix', 'rMon', 'rOH', 'rCont', 'rEsc', 'adj', 'law', 'methods', 'vat', 'fee', 'region', 'ratesV'];
 
-  let S = Object.assign({}, A.DEFAULTS, { catMap: {}, ov: {} });
+  let S = Object.assign({}, A.DEFAULTS, { catMap: {}, objMap: {}, ov: {} });
   let model = null, facts = null, res = null;
   let tab = 'plan', time = null, playing = false, playRaf = 0, hadSaved = false, hadLaw = false;
 
@@ -83,7 +83,9 @@
   function setModel(m, opts) {
     opts = opts || {};
     model = m;
-    S.catMap = {}; S.ov = {};
+    S.catMap = {}; S.objMap = {}; S.ov = {};
+    if (V.ok()) V.select(null);
+    closePick();
     const prevLaw = S.law;
     if (m.defaults && (opts.applyDefaults || !hadSaved)) Object.assign(S, m.defaults, { law: prevLaw });
     // 예시 계획안의 대지 조건은 지어낸 값이므로 표시해 두고, 다른 모델을 열면 비운다.
@@ -96,7 +98,7 @@
     }
     syncForms(); syncLaw();
     M.prep(model);
-    M.assignCats(model, S.catMap);
+    M.assignCats(model, S.catMap, S.objMap);
     time = null;
     stopPlay();
     $('loadError').innerHTML = '';
@@ -170,17 +172,60 @@
       '</tbody></table></div>';
     renderLayers();
   }
+  const BY = { type: ['파일의 종류', '파일이 부재 종류를 알려 줌(IFC·Revit)'], name: ['이름', '도면층·객체 이름의 낱말로 알아봄'], shape: ['추정', '이름으로 알 수 없어 모양(높이·길이·두께)으로 추정함'], none: ['모름', '이름으로도 모양으로도 알 수 없어 기타로 둠'], user: ['직접', '직접 지정함'] };
+  const catName = (id) => (D.CATS.find((c) => c.id === id) || { name: id }).name;
+  const byPill = (by) => '<span class="by is-' + by + '" title="' + BY[by][1] + '">' + BY[by][0] + '</span>';
   function renderLayers() {
-    const layers = M.layersOf(model);
-    const catName = (id) => (D.CATS.find((c) => c.id === id) || { name: id }).name;
+    const layers = M.layersOf(model), rc = M.recogOf(model);
+    const nObj = Object.keys(S.objMap).length;
+    const part = (k, label) => (rc[k] ? '<span>' + label + ' <b>' + int(rc[k]) + '</b></span>' : '');
+    $('recogBox').innerHTML = '<p class="rc-sum"><span>객체 <b>' + int(rc.total) + '</b>개</span>' + part('type', '파일의 종류로') + part('name', '이름으로') + part('shape', '모양으로 추정') + part('none', '알 수 없음') + part('user', '직접 지정') + '</p>' +
+      '<div class="rc-tools"><label><input type="checkbox" id="rcHi"' + (V.ok() && V.highlight() ? ' checked' : '') + (V.ok() ? '' : ' disabled') + '> 추정한 객체를 3D에서 강조</label>' +
+      (nObj ? '<button type="button" class="btn btn-ghost" id="rcResetObj">하나씩 고친 ' + int(nObj) + '개 되돌리기</button>' : '') + '</div>' +
+      (rc.shape + rc.none > 0 ? '<p class="hint" style="margin-top:0">추정한 것과 알 수 없는 것이 ' + int(rc.shape + rc.none) + '개 있습니다. 강조를 켜고 3D에서 확인한 뒤, 틀린 것은 눌러서 바꾸세요. 도면층 이름에 기둥·보·슬래브·벽 같은 낱말을 넣어 다시 올리면 이름으로 알아봅니다.</p>' : '');
     const rows = layers.slice(0, 60).map((l, i) => {
       const cur = S.catMap[l.key] || 'auto';
       const opts = '<option value="auto"' + (cur === 'auto' ? ' selected' : '') + '>자동 (' + esc(catName(l.auto)) + ')</option>' +
         D.CATS.map((c) => '<option value="' + c.id + '"' + (cur === c.id ? ' selected' : '') + '>' + c.name + '</option>').join('');
-      return '<tr><td class="wide">' + esc(l.key) + '</td><td class="num">' + int(l.count) + '</td><td><select id="lay-' + i + '" data-layer="' + esc(l.key) + '" aria-label="' + esc(l.key) + ' 분류">' + opts + '</select></td></tr>';
+      const mix = l.mixed ? '<div class="sub">' + Object.keys(l.cats).sort((a, b) => l.cats[b] - l.cats[a]).slice(0, 4).map((k) => esc(catName(k)) + ' ' + int(l.cats[k])).join(' · ') + '</div>' : '';
+      const how = cur !== 'auto' ? byPill('user') : Object.keys(l.bys).sort((a, b) => l.bys[b] - l.bys[a]).map((k) => byPill(k) + (Object.keys(l.bys).length > 1 ? ' ' + int(l.bys[k]) : '')).join(' ');
+      return '<tr><td class="wide">' + esc(l.key) + mix + '</td><td class="num">' + int(l.count) + '</td><td>' + how + '</td><td><select id="lay-' + i + '" data-layer="' + esc(l.key) + '" aria-label="' + esc(l.key) + ' 분류">' + opts + '</select></td></tr>';
     }).join('');
-    $('layersTable').innerHTML = '<div class="tblwrap"><table class="tbl"><thead><tr><th>' + (model.ext === 'ifc' ? 'IFC 요소 유형' : '레이어·재질') + '</th><th class="num">개수</th><th>분류</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      (layers.length > 60 ? '<p class="hint" style="margin-top:6px">레이어가 많아 요소 수가 많은 60개만 보여 줍니다.</p>' : '');
+    $('layersTable').innerHTML = '<div class="tblwrap"><table class="tbl"><thead><tr><th>' + (model.ext === 'ifc' || model.ext === 'rvt' ? '요소 유형' : '도면층(레이어)·재질') + '</th><th class="num">개수</th><th>알아본 방법</th><th>분류</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (layers.length > 60 ? '<p class="hint" style="margin-top:6px">도면층이 많아 요소 수가 많은 60개만 보여 줍니다.</p>' : '');
+  }
+  // 3D에서 고른 객체의 분류를 바꾸는 상자
+  let pickObj = null;
+  function closePick() { pickObj = null; const el = $('vpPick'); if (el) { el.hidden = true; el.innerHTML = ''; } }
+  const dim = (v) => (v < 1 ? v.toFixed(2) : f1(v));
+  function showPick(o) {
+    const el = $('vpPick');
+    if (!o || !el) { closePick(); return; }
+    pickObj = o;
+    const key = M.layerKey(o), same = model.objects.filter((x) => M.layerKey(x) === key && x.tris).length;
+    const one = S.objMap[o.i], cur = one || S.catMap[key] || 'auto';
+    const opts = '<option value="auto"' + (cur === 'auto' ? ' selected' : '') + '>자동 (' + esc(catName(o.auto)) + ')</option>' +
+      D.CATS.map((c) => '<option value="' + c.id + '"' + (cur === c.id ? ' selected' : '') + '>' + c.name + '</option>').join('');
+    el.innerHTML = '<button type="button" class="x" data-pick="close" aria-label="닫기">×</button>' +
+      '<h4>' + esc(o.name || key) + '</h4>' +
+      '<dl><dt>도면층</dt><dd>' + esc(key) + '</dd><dt>지금 분류</dt><dd>' + esc(catName(o.c)) + ' ' + byPill(o.src) + '</dd>' +
+      '<dt>크기</dt><dd>평면 ' + dim(o.len) + ' × ' + dim(o.thk) + ' m · 높이 ' + dim(o.h) + ' m</dd></dl>' +
+      '<select id="pickCat" aria-label="이 객체의 분류">' + opts + '</select>' +
+      '<div class="row"><button type="button" class="btn btn-primary" data-pick="one">이 객체만</button>' +
+      (same > 1 ? '<button type="button" class="btn" data-pick="layer">같은 도면층 ' + int(same) + '개 모두</button>' : '') + '</div>';
+    el.hidden = false;
+  }
+  function applyPick(scope) {
+    if (!pickObj) return;
+    const v = $('pickCat').value, key = M.layerKey(pickObj), o = pickObj;
+    if (scope === 'layer') {
+      if (v === 'auto') delete S.catMap[key]; else S.catMap[key] = v;
+      for (const x of model.objects) if (M.layerKey(x) === key) delete S.objMap[x.i];
+    } else if (v === 'auto') delete S.objMap[o.i]; else S.objMap[o.i] = v;
+    M.assignCats(model, S.catMap, S.objMap);
+    recompute('view');
+    renderLayers();
+    if (o.c === 'exclude' || o.c === 'site') { V.select(null); closePick(); } else { V.select(o); showPick(o); }
   }
   function renderPlanDynamic() {
     const a = facts.auto;
@@ -195,16 +240,37 @@
     const sz = $('sizeRead');
     if (sz) sz.textContent = '지금 읽은 크기는 가로 ' + f1(facts.L) + ' m × 세로 ' + f1(facts.W) + ' m × 높이 ' + f1(facts.yMax - facts.yMin) + ' m입니다.';
     $('factsHint').innerHTML = (facts.mode === 'mass'
-      ? '<b>슬래브가 없는 매스 모델로 읽었습니다.</b> 층수는 용도의 기준 층고로 나눠 추정했고, 스팬·전이는 판정하지 못합니다. '
-      : '슬래브 윗면 높이로 층을 나눴습니다. ') + '자동으로 읽은 값이 실제 계획과 다르면 오른쪽 칸에 직접 적으세요. 비워 두면 자동 값을 씁니다.';
-    $('floorsTable').innerHTML = '<div class="tblwrap" style="border:0"><table class="tbl"><thead><tr><th>층</th><th class="num">바닥 높이</th><th class="num">층고</th><th class="num">면적</th></tr></thead><tbody>' +
-      facts.floors.slice().reverse().map((fl) => '<tr><th scope="row">' + fl.name + (fl.storey ? ' <span class="sub">' + esc(fl.storey) + '</span>' : '') + '</th><td class="num">' + (fl.y0 - facts.gl >= 0 ? '+' : '−') + Math.abs(fl.y0 - facts.gl).toFixed(2) + ' m</td><td class="num">' + fl.h.toFixed(2) + ' m</td><td class="num">' + int(fl.area) + ' ㎡</td></tr>').join('') + '</tbody></table></div>';
+      ? '<b>슬래브를 찾지 못해 덩어리(매스) 모델로 읽었습니다.</b> 층수는 높이를 용도의 기준 층고로 나눠 추정했고, 스팬·전이는 판정하지 못합니다. '
+      : facts.lv.src === 'beam' ? '<b>슬래브를 찾지 못해 보 윗면 높이로 층을 추정했습니다.</b> '
+      : '층은 슬래브 윗면 높이로만 나눴습니다. ') + '자동으로 읽은 값이 실제 계획과 다르면 오른쪽 칸에 직접 적으세요. 비워 두면 자동 값을 씁니다.';
+    $('levelNote').innerHTML = levelNote();
+    const basis = (fl) => (facts.mode === 'mass' ? '높이로 추정' : fl.nSlab ? '슬래브 ' + int(fl.nSlab) + '장' : '보 윗면으로 추정');
+    $('floorsTable').innerHTML = '<div class="tblwrap" style="border:0"><table class="tbl"><thead><tr><th>층</th><th class="num">바닥 높이</th><th class="num">층고</th><th class="num">면적</th><th>근거</th></tr></thead><tbody>' +
+      facts.floors.slice().reverse().map((fl) => '<tr><th scope="row">' + fl.name + (fl.storey ? ' <span class="sub">파일의 레벨 이름 ' + esc(fl.storey) + '</span>' : '') + '</th><td class="num">' + (fl.y0 - facts.gl >= 0 ? '+' : '−') + Math.abs(fl.y0 - facts.gl).toFixed(2) + ' m</td><td class="num">' + fl.h.toFixed(2) + ' m</td><td class="num">' + int(fl.area) + ' ㎡' + (fl.guess ? ' <span class="sub">추정</span>' : '') + '</td><td>' + basis(fl) + '</td></tr>').join('') + '</tbody></table></div>';
+  }
+  // 층을 어떻게 알아봤는지 풀어 쓴 설명
+  function levelNote() {
+    const lv = facts.lv, out = [];
+    if (!lv) return '';
+    if (lv.src === 'slab') {
+      out.push('슬래브로 본 판 ' + int(lv.plates) + '장의 윗면 높이를 묶어 층을 나눴습니다.' + (lv.merged ? ' 높이 차이가 2 m 안쪽인 ' + int(lv.merged) + '곳은 한 층으로 합쳤습니다(중이층·단차 바닥).' : '') + (lv.small ? ' 가장 넓은 층의 8%보다 작은 판 ' + int(lv.small) + '곳은 층으로 보지 않았습니다(계단참·캐노피 등).' : ''));
+    } else if (lv.src === 'beam') out.push('슬래브가 없어 보 윗면 높이를 묶어 층을 추정했습니다. 바닥판을 모델에 넣거나, 요소 분류에서 바닥판을 슬래브로 지정하면 슬래브 높이로 다시 나눕니다.');
+    else out.push('슬래브로 볼 판이 2장 미만이라 층을 나누지 못했습니다. 층수를 직접 적거나, 요소 분류에서 바닥판을 슬래브로 지정하세요.');
+    if (lv.src !== 'mass') {
+      const ref = lv.glRef == null ? '' : '(1층 바닥보다 ' + (Math.abs(lv.glRef) < 0.005 ? '같은 높이' : Math.abs(lv.glRef).toFixed(2) + ' m ' + (lv.glRef < 0 ? '낮음' : '높음')) + ')';
+      out.push(lv.glSrc === 'user' ? '지상 1층은 직접 적은 지하 층수로 정했습니다.'
+        : lv.glSrc === 'site' ? '지상 1층은 모델에 그린 대지의 지표면 높이' + ref + '로 정했습니다. 바닥에서 지표면까지의 높이가 그 층 높이의 절반 이상이면 지하층으로 봅니다(건축법 제2조 제1항 제5호).' + (lv.glKind === 'terrain' ? ' 지표면이 기울어 있어 가운데 높이를 썼습니다.' : '')
+        : lv.glSrc === 'zero' ? '모델에 대지가 없어 높이 0을 지표면으로 보고 지상 1층을 정했습니다. 다르면 지하 층수를 직접 적으세요.'
+        : '모델에 대지가 없고 슬래브가 모두 높이 0보다 위에 있어 맨 아래 슬래브를 지상 1층으로 봤습니다. 지하층이 있으면 지하 층수를 직접 적으세요.');
+    }
+    if (lv.hasStoreys) out.push('파일에 든 레벨 정보는 층을 나누는 데 쓰지 않고, 층별 표에 이름만 옆에 적었습니다.' + (lv.storeyDiff.length ? ' <b>파일의 레벨 이름과 지상·지하가 다르게 읽힌 층이 있습니다(' + lv.storeyDiff.map((d) => esc(d.name) + ' → ' + facts.floors[d.i].name).join(', ') + ').</b> 지하 층수를 확인하세요.' : ''));
+    return '<div class="note"><ul>' + out.map((t) => '<li>' + t + '</li>').join('') + '</ul></div>';
   }
   function renderLegend() {
-    $('vpLegend').innerHTML = V.present().map((c) => '<li><i style="background:' + c.color + '"></i>' + c.name + '</li>').join('') +
-      (facts.transfers ? '<li><i style="background:' + V.colors().bad + '"></i>받침 없는 기둥</li>' : '');
+    const hi = V.highlight();
+    $('vpLegend').innerHTML = (hi ? V.hiLegend() : V.present()).map((c) => '<li><i style="background:' + c.color + '"></i>' + c.name + '</li>').join('') +
+      (!hi && facts.transfers ? '<li><i style="background:' + V.colors().bad + '"></i>받침 없는 기둥</li>' : '');
   }
-
   // ───────── 판정 카드 ─────────
   function checkCards(list, labels) {
     const lab = labels || STATUS, order = labels ? { bad: 0, warn: 1, info: 2, ok: 2 } : { bad: 0, warn: 1, info: 2, ok: 3 };
@@ -882,14 +948,30 @@
       const key = e.target.dataset.layer;
       if (key == null) return;
       if (e.target.value === 'auto') delete S.catMap[key]; else S.catMap[key] = e.target.value;
-      M.assignCats(model, S.catMap);
+      M.assignCats(model, S.catMap, S.objMap);
       recompute('view');
+      renderLayers();
+      if (pickObj) showPick(pickObj);
     });
+    $('recogBox').addEventListener('change', (e) => { if (e.target.id === 'rcHi' && V.ok()) { V.setHighlight(e.target.checked); renderLegend(); if (res) V.setTime(time, res.sc, facts); } });
+    $('recogBox').addEventListener('click', (e) => {
+      if (e.target.id !== 'rcResetObj') return;
+      S.objMap = {};
+      M.assignCats(model, S.catMap, S.objMap);
+      recompute('view'); renderLayers();
+      if (pickObj) showPick(pickObj);
+    });
+    $('vpPick').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pick]');
+      if (!b) return;
+      if (b.dataset.pick === 'close') { closePick(); if (V.ok()) V.select(null); } else applyPick(b.dataset.pick);
+    });
+    V.onPick((o) => { if (o) showPick(o); else closePick(); });
     $('unitBox').addEventListener('change', (e) => {
       if (e.target.id === 'u-unit') L.setUnit(model, parseFloat(e.target.value));
       else if (e.target.id === 'u-up') L.setUp(model, e.target.value);
       else return;
-      M.prep(model); M.assignCats(model, S.catMap);
+      M.prep(model); M.assignCats(model, S.catMap, S.objMap);
       recompute('view', false);
       renderLayers();
     });

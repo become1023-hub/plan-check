@@ -331,3 +331,23 @@ a{color:var(--accent)}
 .chart-lg .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (max-width:560px){.mth-pc{grid-template-columns:1fr}.mth-eff{margin-left:0;flex-basis:100%}}
+
+/* 모델 인식: 3D에서 고른 객체, 알아본 방법 */
+.vp-pick{position:absolute;left:10px;top:10px;z-index:2;width:min(300px,calc(100% - 20px));background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.14)}
+.vp-pick h4{font-size:13.5px;margin:0 24px 6px 0;overflow-wrap:anywhere}
+.vp-pick dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0 0 8px}
+.vp-pick dt{color:var(--ink-2)}
+.vp-pick dd{margin:0;overflow-wrap:anywhere}
+.vp-pick select{width:100%;margin-bottom:6px}
+.vp-pick .row{display:flex;flex-wrap:wrap;gap:6px}
+.vp-pick .btn{font-size:12.5px;padding:5px 8px}
+.vp-pick .x{position:absolute;right:6px;top:6px;border:0;background:transparent;font-size:16px;line-height:1;padding:4px 6px;cursor:pointer;color:var(--ink-2)}
+.rc-sum{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 8px;font-size:13.5px}
+.rc-sum b{font-variant-numeric:tabular-nums}
+.rc-dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:baseline}
+.rc-tools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 10px;font-size:13px}
+.rc-tools label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.by{display:inline-block;font-size:12px;padding:1px 6px;border-radius:10px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
+.by.is-shape{border-color:var(--warn-mark);color:var(--warn);background:var(--warn-bg)}
+.by.is-none{border-style:dashed}
+.by.is-user{border-color:var(--ok-mark,var(--line));color:var(--ok,var(--ink))}

@@ -7,11 +7,12 @@
   let groups = [], lines = [], labels = [], grid = null;
   let dirty = true, ready = false, mass = false, clip = null, bounds = null;
   let lastModel = null, lastFacts = null;
+  let hi = false, onPick = null, picked = null, pickMesh = null; // 추정 강조 켬/끔, 객체를 눌렀을 때 부를 함수, 고른 객체
 
   const PAL = {
-    light: { bg: 0xe9edf3, grid: 0xc3cbd8, grid2: 0xd9dee7, active: 0xf47230, bad: 0xdc3c3d, edge: 0x1b2636,
+    light: { bg: 0xe9edf3, grid: 0xc3cbd8, grid2: 0xd9dee7, active: 0xf47230, bad: 0xdc3c3d, edge: 0x1b2636, guess: 0xe0a100, none: 0x9a5bd6, user: 0x1f9d73, dim: 0xcfd5de, pick: 0xf47230,
       cat: { column: 0x2f4a6d, beam: 0x4a6a94, slab: 0xc3ccd9, wall: 0x8f9bad, roof: 0xa3aebd, found: 0x756f66, stair: 0xa9b2bf, env: 0x7fb7c9, other: 0xd2d7df, mass: 0xaeb8c6 } },
-    dark: { bg: 0x0c121c, grid: 0x2a3649, grid2: 0x1a2332, active: 0xf47230, bad: 0xf0696a, edge: 0x05080d,
+    dark: { bg: 0x0c121c, grid: 0x2a3649, grid2: 0x1a2332, active: 0xf47230, bad: 0xf0696a, edge: 0x05080d, guess: 0xf2b632, none: 0xb18cf0, user: 0x3fc79a, dim: 0x364154, pick: 0xff8a4d,
       cat: { column: 0x8fb0de, beam: 0x6f93c7, slab: 0x4a566a, wall: 0x66738a, roof: 0x58647a, found: 0x8a8172, stair: 0x5d6980, env: 0x4f9db5, other: 0x3d4759, mass: 0x5a667c } }
   };
   function theme() {
@@ -45,6 +46,16 @@
       controls.enableDamping = false;
       controls.addEventListener('change', () => { dirty = true; });
     }
+    // 끌지 않고 눌렀다 뗀 것만 '고르기'로 본다(끌면 화면 회전)
+    let down = null;
+    renderer.domElement.addEventListener('pointerdown', (e) => { down = e.button === 0 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; });
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      const d = down; down = null;
+      if (!d || !onPick || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5 || Date.now() - d.t > 700) return;
+      let o = null; try { o = pickAt(e); } catch (err) { o = null; }
+      picked = o; showPick(); dirty = true;
+      onPick(o);
+    });
     clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
     const ro = new ResizeObserver(() => resize());
     ro.observe(host);
@@ -74,19 +85,51 @@
     dirty = true;
   }
 
+  function dropPick() { if (pickMesh) { scene.remove(pickMesh); pickMesh.geometry.dispose(); pickMesh.material.dispose(); pickMesh = null; } }
+  function showPick() {
+    dropPick();
+    const o = picked;
+    if (!o || !o.tris || o.c === 'exclude' || o.c === 'site') return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(o.pos.subarray(0, o.tris * 9), 3));
+    pickMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: pal().pick, side: THREE.DoubleSide, transparent: true, opacity: 0.78, depthTest: false }));
+    pickMesh.renderOrder = 9;
+    scene.add(pickMesh);
+  }
+  // 누른 자리의 객체: 합쳐 그린 메시의 삼각형 번호로 원래 객체를 찾는다
+  function pickAt(ev) {
+    const r = renderer.domElement.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    const m = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(m, camera);
+    const hits = rc.intersectObjects(groups.filter((g) => g.mesh.visible).map((g) => g.mesh), false);
+    for (const h of hits) {
+      if (mass && clip && clip.distanceToPoint(h.point) < 0) continue;
+      const g = groups.find((x) => x.mesh === h.object);
+      if (!g || h.faceIndex == null) continue;
+      let lo = 0, up = g.ends.length - 1;
+      while (lo < up) { const mid = (lo + up) >> 1; if (g.ends[mid] > h.faceIndex) up = mid; else lo = mid + 1; }
+      return g.list[lo] || null;
+    }
+    return null;
+  }
   function clear() {
     for (const g of groups) { scene.remove(g.mesh); g.mesh.geometry.dispose(); g.mesh.material.dispose(); if (g.edges) { scene.remove(g.edges); g.edges.geometry.dispose(); g.edges.material.dispose(); } }
     for (const l of lines) { scene.remove(l); l.geometry.dispose(); l.material.dispose(); }
     if (grid) { scene.remove(grid); grid.geometry.dispose(); grid.material.dispose(); grid = null; }
+    dropPick();
     groups = []; lines = []; labels = [];
     if (labelLayer) labelLayer.innerHTML = '';
   }
 
-  function material(cat, special) {
+  const hiColor = (src) => { const p = pal(); return src === 'shape' ? p.guess : src === 'none' ? p.none : src === 'user' ? p.user : p.dim; };
+  function material(cat, special, src) {
     const p = pal();
-    const color = special === 'transfer' ? p.bad : p.cat[cat] != null ? p.cat[cat] : p.cat.other;
+    let color = special === 'transfer' ? p.bad : p.cat[cat] != null ? p.cat[cat] : p.cat.other;
+    if (hi) color = hiColor(src);
     const m = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-    if (cat === 'env') { m.transparent = true; m.opacity = 0.24; m.depthWrite = false; }
+    if (cat === 'env' && !(hi && src !== 'type' && src !== 'name')) { m.transparent = true; m.opacity = 0.24; m.depthWrite = false; }
     if (cat === 'mass') { m.clippingPlanes = [clip]; }
     return m;
   }
@@ -101,9 +144,10 @@
     const b = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
     for (const o of model.objects) {
       if (o.c === 'exclude' || o.c === 'site' || !o.tris) continue;
-      const key = (o.transfer ? 'transfer' : o.c) + '|' + o.fi;
+      const src = hi ? (o.src === 'shape' || o.src === 'none' || o.src === 'user' ? o.src : 'name') : '';
+      const key = (o.transfer && !hi ? 'transfer' : o.c) + '|' + o.fi + '|' + src;
       let bk = buckets.get(key);
-      if (!bk) buckets.set(key, bk = { cat: o.c, fi: o.fi, special: o.transfer ? 'transfer' : null, list: [], n: 0 });
+      if (!bk) buckets.set(key, bk = { cat: o.c, fi: o.fi, special: o.transfer && !hi ? 'transfer' : null, src, list: [], n: 0 });
       bk.list.push(o); bk.n += o.tris * 9;
       total += o.tris;
       if (o.bb.x0 < b.x0) b.x0 = o.bb.x0; if (o.bb.x1 > b.x1) b.x1 = o.bb.x1;
@@ -117,7 +161,8 @@
     for (const bk of buckets.values()) {
       const pos = new Float32Array(bk.n), nor = new Float32Array(bk.n);
       let k = 0;
-      for (const o of bk.list) { pos.set(o.pos.subarray(0, o.tris * 9), k); k += o.tris * 9; }
+      const ends = [];
+      for (const o of bk.list) { pos.set(o.pos.subarray(0, o.tris * 9), k); k += o.tris * 9; ends.push(k / 9); }
       for (let i = 0; i < bk.n; i += 9) {
         const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2];
         const vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
@@ -129,10 +174,10 @@
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-      const mesh = new THREE.Mesh(geo, material(bk.cat, bk.special));
+      const mesh = new THREE.Mesh(geo, material(bk.cat, bk.special, bk.src));
       mesh.renderOrder = bk.cat === 'env' ? 2 : 1;
       scene.add(mesh);
-      const g = { cat: bk.cat, fi: bk.fi, special: bk.special, mesh, edges: null };
+      const g = { cat: bk.cat, fi: bk.fi, special: bk.special, src: bk.src, mesh, edges: null, list: bk.list, ends };
       if (withEdges && bk.cat !== 'env') {
         const eg = new THREE.EdgesGeometry(geo, 28);
         const em = new THREE.LineBasicMaterial({ color: pal().edge, transparent: true, opacity: theme() === 'dark' ? 0.55 : 0.28 });
@@ -250,9 +295,9 @@
       const active = !all && t >= st && t < en;
       g.mesh.visible = vis;
       if (g.edges) g.edges.visible = vis;
-      const base = g.special === 'transfer' ? p.bad : (p.cat[g.cat] != null ? p.cat[g.cat] : p.cat.other);
+      const base = hi ? hiColor(g.src) : g.special === 'transfer' ? p.bad : (p.cat[g.cat] != null ? p.cat[g.cat] : p.cat.other);
       g.mesh.material.color.setHex(active ? p.active : base);
-      if (g.cat === 'env') g.mesh.material.opacity = active ? 0.7 : 0.24;
+      if (g.cat === 'env' && g.mesh.material.transparent) g.mesh.material.opacity = active ? 0.7 : 0.24;
     }
     if (mass && clip) {
       if (all) clip.constant = 1e6;
@@ -280,6 +325,23 @@
     camera.position.copy(cp);
     if (controls && tg) { controls.target.copy(tg); controls.update(); }
     dirty = true;
+  };
+  V.onPick = function (fn) { onPick = fn; };
+  V.select = function (o) { picked = o || null; if (ready) { showPick(); dirty = true; } };
+  V.setHighlight = function (on) {
+    hi = !!on;
+    if (!ready || !lastModel) return;
+    const cp = camera.position.clone(), tg = controls ? controls.target.clone() : null, keep = picked;
+    V.setModel(lastModel, lastFacts, true);
+    camera.position.copy(cp);
+    if (controls && tg) { controls.target.copy(tg); controls.update(); }
+    picked = keep; showPick(); dirty = true;
+  };
+  V.highlight = () => hi;
+  V.hiLegend = function () {
+    const p = pal(), hex = (c) => '#' + c.toString(16).padStart(6, '0'), has = new Set();
+    for (const g of groups) has.add(g.src);
+    return [['shape', '모양으로 추정', p.guess], ['none', '알 수 없음', p.none], ['user', '직접 지정', p.user], ['name', '이름·종류로 알아봄', p.dim]].filter((r) => has.has(r[0])).map((r) => ({ id: r[0], name: r[1], color: hex(r[2]) }));
   };
   V.present = function () {
     const set = new Set();

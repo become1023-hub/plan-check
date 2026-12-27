@@ -58,6 +58,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <div class="vp-msg" id="vpMsg" hidden></div>
         <div class="vp-drop" id="vpDrop" hidden>여기에 놓으면 모델을 읽습니다</div>
         <ul class="vp-legend" id="vpLegend"></ul>
+        <div class="vp-pick" id="vpPick" hidden></div>
         <button type="button" class="btn btn-ghost vp-fit" id="btnFit">전체 보기</button>
       </div>
       <div class="tl">
@@ -129,11 +130,31 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <h3 class="sec">모델에서 읽은 값</h3>
         <p class="hint" id="factsHint">자동으로 읽은 값이 실제 계획과 다르면 오른쪽 칸에 직접 적으세요. 비워 두면 자동 값을 씁니다.</p>
         <div id="factsTable"></div>
+        <div id="levelNote"></div>
         <details class="fold" id="floorsFold"><summary>층별 층고와 면적</summary><div id="floorsTable"></div></details>
 
         <h3 class="sec">요소 분류</h3>
-        <p class="hint">레이어나 요소 유형마다 어떤 부재로 볼지 정합니다. 주변 대지나 가구는 제외로 바꾸세요.</p>
+        <p class="hint">도면층·객체 이름의 낱말로 부재를 가리고, 이름으로 알 수 없으면 모양으로 추정합니다. 틀린 것은 아래 표에서 도면층 단위로 바꾸거나, 3D 화면에서 객체를 눌러 하나씩 바꾸세요.</p>
+        <div id="recogBox"></div>
         <div id="layersTable"></div>
+        <details class="fold" style="margin-top:10px"><summary>이름으로 알아보는 낱말</summary><div style="padding:12px 14px">
+          <p class="hint" style="margin-top:0">도면층(레이어)이나 객체 이름에 아래 낱말이 들어 있으면 그 부재로 봅니다. 대소문자는 가리지 않고, 위쪽 줄이 먼저입니다.</p>
+          <div class="tblwrap"><table class="tbl"><thead><tr><th>분류</th><th>낱말의 예</th></tr></thead><tbody>
+            <tr><th scope="row">제외</th><td>지형, 주변, 인접 건물, 나무, 조경, 사람, 차량, 가구, 치수, 문자, 그리드, 평면도 · topo, context, tree, people, car, furniture, grid, text</td></tr>
+            <tr><th scope="row">대지 경계</th><td>대지, 부지, 필지 · site, lot</td></tr>
+            <tr><th scope="row">기타</th><td>난간, 천장, 출입문, 마감, 단열, 미장, 방수, 타일 · railing, ceiling, door, finish, insulation</td></tr>
+            <tr><th scope="row">기둥</th><td>기둥 · column, col, post, S-COLS</td></tr>
+            <tr><th scope="row">보</th><td>보, 큰보, 거더, 트러스, 가새, 구조 프레임 · beam, girder, joist, truss, brace, S-BEAM</td></tr>
+            <tr><th scope="row">계단·경사로</th><td>계단, 경사로, 램프 · stair, ramp, steps</td></tr>
+            <tr><th scope="row">슬래브</th><td>슬래브, 바닥, 데크 · slab, floor, deck, S-SLAB, A-FLOR</td></tr>
+            <tr><th scope="row">지붕</th><td>지붕, 옥상 · roof</td></tr>
+            <tr><th scope="row">기초</th><td>기초, 말뚝 · foundation, footing, pile, S-FNDN</td></tr>
+            <tr><th scope="row">외장·창호</th><td>유리, 창호, 창문, 커튼월, 외장, 루버, 패널, 멀리언 · glass, window, curtain wall, facade, louver, panel, A-GLAZ</td></tr>
+            <tr><th scope="row">벽</th><td>벽, 코어, 칸막이 · wall, core, partition</td></tr>
+            <tr><th scope="row">매스</th><td>매스, 볼륨 · mass, volume</td></tr>
+          </tbody></table></div>
+          <p class="hint">C1·G1·B1 같은 한 글자 구조 부호는 쓰지 않습니다. B1이 지하 1층을 뜻하기도 해서입니다. IFC와 Revit 파일은 이름보다 파일에 적힌 부재 종류를 먼저 씁니다.</p>
+        </div></details>
       </div>
 
       <div class="tab" id="tab-law" hidden>
