@@ -44,6 +44,9 @@
     if (THREE.OrbitControls) {
       controls = new THREE.OrbitControls(camera, renderer.domElement);
       controls.enableDamping = false;
+      // 2점 투시: 위아래로 끌면 눈높이가 바뀐다. 너무 높이 올라가면 수직 방향이 늘어나 보이므로 올려다보는 각을 제한
+      controls.minPolarAngle = Math.PI * 52 / 180;
+      controls.maxPolarAngle = Math.PI * 97 / 180;
       controls.addEventListener('change', () => { dirty = true; });
     }
     // 끌지 않고 눌렀다 뗀 것만 '고르기'로 본다(끌면 화면 회전)
@@ -68,11 +71,30 @@
     }
     ready = true;
     (function loop() {
-      if (dirty) { dirty = false; renderer.render(scene, camera); placeLabels(); }
+      if (dirty) { dirty = false; twoPoint(); renderer.render(scene, camera); placeLabels(); }
       requestAnimationFrame(loop);
     })();
     return true;
   };
+
+  // 2점 투시: 카메라는 늘 수평을 보고(건물의 수직선이 화면에서도 수직), 렌즈를 위아래로 밀어 건물을 화면 가운데에 둔다.
+  // 카메라 위치는 그대로 두고 시선만 수평으로 돌린 뒤 투영 행렬의 세로 이동 항을 고친다(건축 사진의 시프트 렌즈와 같은 원리)
+  function twoPoint() {
+    if (!camera) return;
+    const t = controls ? controls.target : fitC;
+    const p = camera.position;
+    const gl = lastFacts && isFinite(lastFacts.gl) ? lastFacts.gl : 0;
+    if (bounds && p.y < gl + 1.5) p.y = gl + 1.5; // 눈높이는 지면 위 1.5 m보다 낮아지지 않게
+    const hd = Math.max(1e-4, Math.hypot(p.x - t.x, p.z - t.z));
+    camera.up.set(0, 1, 0);
+    camera.lookAt(t.x, p.y, t.z);
+    camera.updateProjectionMatrix();
+    const e = camera.projectionMatrix.elements;
+    e[9] = -e[5] * (p.y - t.y) / hd;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    camera.updateMatrixWorld(true);
+  }
+  const fitC = { x: 0, y: 0, z: 0 };
 
   function resize() {
     if (!renderer) return;
@@ -98,6 +120,7 @@
   }
   // 누른 자리의 객체: 합쳐 그린 메시의 삼각형 번호로 원래 객체를 찾는다
   function pickAt(ev) {
+    twoPoint();
     const r = renderer.domElement.getBoundingClientRect();
     if (!r.width || !r.height) return null;
     const m = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
@@ -258,12 +281,30 @@
     const r = 0.5 * Math.hypot(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0);
     const half = (camera.fov * Math.PI / 180) / 2;
     const halfH = Math.atan(Math.tan(half) * Math.min(1, camera.aspect));
-    const dist = r / Math.sin(Math.min(half, halfH)) * 0.98;
-    const dir = new THREE.Vector3(-0.72, 0.5, 1).normalize();
-    camera.position.copy(c).addScaledVector(dir, dist);
-    camera.near = Math.max(0.1, dist / 200); camera.far = dist * 20;
-    camera.updateProjectionMatrix();
-    if (controls) { controls.target.copy(c); controls.update(); } else camera.lookAt(c);
+    const dist = r / Math.sin(Math.min(half, halfH)) * 1.08; // 렌즈를 민 만큼 세로가 조금 늘어나 보여 여유를 둔다
+    const dir = new THREE.Vector3(-0.72, 0.46, 1).normalize();
+    fitC.x = c.x; fitC.y = c.y; fitC.z = c.z;
+    // 2점 투시에서는 화면 아래쪽이 더 늘어나 보이므로, 상자의 여덟 꼭짓점을 실제로 투영해 보고 거리와 화면 가운데를 맞춘다
+    const tg = controls ? controls.target : fitC;
+    let d = dist;
+    const v = new THREE.Vector3();
+    for (let it = 0; it < 6; it++) {
+      if (controls) controls.target.copy(c); else { fitC.x = c.x; fitC.y = c.y; fitC.z = c.z; }
+      camera.position.copy(c).addScaledVector(dir, d);
+      camera.near = Math.max(0.1, d / 200); camera.far = d * 20;
+      twoPoint();
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (let k = 0; k < 8; k++) {
+        v.set(k & 1 ? b.x1 : b.x0, k & 2 ? b.y1 : b.y0, k & 4 ? b.z1 : b.z0).project(camera);
+        if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x; if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
+      }
+      const ext = Math.max((x1 - x0) / 2, (y1 - y0) / 2);
+      if (!isFinite(ext) || ext <= 0) break;
+      const hd = Math.hypot(camera.position.x - c.x, camera.position.z - c.z);
+      c.y += ((y0 + y1) / 2) * hd / camera.projectionMatrix.elements[5];
+      d *= ext / 0.84;
+    }
+    if (controls) { controls.target.copy(c); controls.update(); }
     dirty = true;
   };
 
