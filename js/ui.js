@@ -111,6 +111,107 @@
     vis('l-custom', S.law.ord === 'custom'); vis('l-dup', !!S.law.dup); vis('l-alt', !!S.law.dzAlt); vis('l-air', !!S.law.dzAir);
     vis('l-rect', S.law.siteMode === 'rect' || !(facts && facts.siteRaw));
   }
+  // ───────── 자동으로 채운 값 ─────────
+  // S.law.man[칸] = 사람이 직접 고친 칸(자동으로 덮어쓰지 않는다) · S.law.src[칸] = 자동으로 채운 값의 출처
+  const manOf = () => (S.law.man && typeof S.law.man === 'object' ? S.law.man : (S.law.man = {}));
+  const srcOf = () => (S.law.src && typeof S.law.src === 'object' ? S.law.src : (S.law.src = {}));
+  function setAuto(key, value, src) { if (manOf()[key]) return false; const ch = S.law[key] !== value; S.law[key] = value; srcOf()[key] = String(src || '').slice(0, 140); return ch; }
+  // 토지이용계획의 지정 이름 → 이 도구의 칸. 포함·저촉인 것만 쓴다(접함은 이웃 땅의 지정)
+  const LU_FLAG = [[/지구단위계획구역/, 'dup'], [/방화지구/, 'dzFire'], [/고도지구/, 'dzAlt'], [/경관지구/, 'dzView'], [/방재지구/, 'dzPrevent'], [/보호지구/, 'dzProtect'], [/특정용도제한지구/, 'dzRestrict'], [/개발제한구역/, 'dzGb'],
+    [/역사문화환경\s*보존지역|문화유산구역|문화유산\s*보호구역|문화재\s*보호구역/, 'dzHeritage'], [/비행안전|장애물\s*제한표면/, 'dzAir'], [/가로구역별\s*최고높이/, 'dzStreet']];
+  const LU_INFO = /대공방어협조구역|과밀억제권역|성장관리권역|자연보전권역|토지거래계약|중점경관관리구역|문화지구|리모델링지구|개발진흥지구|도시관리계획 입안중|가축사육제한구역|건축선|도로|공원|광장|녹지|학교|공공청사|하천|철도|주차장|재정비촉진|정비구역|특별건축구역|특별가로구역|건축협정|상수원|수변구역|군사기지|제한보호구역|통제보호구역/;
+  let landBusy = false;
+  // 필지 번호로 읽은 토지 자료를 대지 조건에 채운다. info = SM.readLand(), parts = SM.zoneParts()
+  function landApply(info, parts, p) {
+    const m = S.law.map; if (!m || !m.parcel || !info || m.parcel.pnu !== info.pnu) return false;
+    const use = info.use || [], inn = use.filter((u) => u.k === 1 || u.k === 2), src = '토지이용계획';
+    m.lu = { at: Date.now(), use: use.slice(0, 80), ch: info.ch || null, own: info.own || null, parts: parts ? parts.slice(0, 4).map((z) => ({ name: z.name, share: Math.round(z.share * 1000) / 1000 })) : null, fail: info.fail || 0 };
+    if (info.use) {
+      // 용도지역: 포함·저촉으로 나온 것 가운데 이 도구의 21개 지역. 둘 이상이면 필지 안에서 차지하는 몫이 큰 순서(도형으로 센 값), 못 세면 토지특성의 1·2 순서
+      const zs = []; for (const u of inn) { const nm = u.n.replace(/\s+/g, ''), Z = LD.ZONES.find((z) => nm.indexOf(z.name) === 0); if (Z && zs.indexOf(Z) < 0) zs.push(Z); }
+      const shareOf = (Z) => { const q = parts && parts.find((x) => x.name.indexOf(Z.name) === 0); return q ? q.share : null; };
+      if (zs.length > 1) { if (parts && parts.length) zs.sort((a, b) => (shareOf(b) || 0) - (shareOf(a) || 0)); else if (info.ch && info.ch.z1) zs.sort((a, b) => (info.ch.z1.replace(/\s+/g, '').indexOf(b.name) === 0 ? 1 : 0) - (info.ch.z1.replace(/\s+/g, '').indexOf(a.name) === 0 ? 1 : 0)); }
+      const real = parts && parts.length ? zs.filter((Z) => (shareOf(Z) || 0) >= 0.02) : zs;
+      const Z1 = real[0] || zs[0], Z2 = real[1] || null;
+      if (Z1) setAuto('zone', Z1.id, src + (Z2 ? ' · 필지의 ' + Math.round((shareOf(Z1) || 0) * 100) + '%' : ''));
+      if (Z2) { const sh = shareOf(Z2); setAuto('zone2', Z2.id, src + ' · 대지가 두 지역에 걸침'); setAuto('zone2Area', sh != null ? String(Math.round(sh * (parseFloat(S.law.siteArea) || m.parcel.area || 0))) : '', sh != null ? '용도지역 도형으로 센 몫 ' + Math.round(sh * 100) + '%' : '면적은 읽지 못함 · 확인'); }
+      else { setAuto('zone2', '', src + ' · 한 지역'); setAuto('zone2Area', '', ''); }
+      for (const [re, k] of LU_FLAG) { const hit = inn.find((u) => re.test(u.n)); setAuto(k, !!hit, src + (hit ? ' · ' + hit.n + (hit.k === 2 ? '(저촉)' : '') : ' · 지정 없음')); }
+      const abs = inn.find((u) => /절대보호구역/.test(u.n)), rel = inn.find((u) => /상대보호구역/.test(u.n));
+      setAuto('dzEdu', abs ? 'abs' : rel ? 'rel' : '', src + (abs || rel ? ' · ' + (abs || rel).n : ' · 지정 없음'));
+    }
+    if (info.own && info.own.kinds.length) { const pubLand = info.own.kinds.some((k) => /국유|도유|시유|군유|구유|공유지/.test(k)) && !info.own.kinds.some((k) => /개인|법인|종중|종교|단체|외국/.test(k)); setAuto('pub', pubLand, '토지 소유구분 ' + info.own.kinds.join('·') + (pubLand ? ' → 공공으로 봄' : ' → 민간으로 봄(공공기관이 짓는다면 켜세요)')); }
+    S.law.demo = false;
+    return true;
+  }
+  // 모델·도면·판정 결과에서 읽어 건물 조건을 채운다(직접 고친 칸은 건드리지 않는다). 값이 바뀌면 true
+  function autoFill() {
+    if (!facts || !res) return false;
+    let ch = false;
+    // 스프링클러: 소방시설법 시행령 별표 4로 모든 층 설치 대상이면 설치하는 것으로 본다
+    const fire = res.law && res.law.items.find((x) => x.id === 'fire' && x.auto);
+    if (fire && fire.auto) ch = setAuto('sprinkler', !!fire.auto.spAll, fire.auto.spAll ? '소방시설법상 모든 층 설치 대상 → 설치로 봄' : '모든 층 설치 대상이 아님 → 설치하지 않는 것으로 봄') || ch;
+    // 1층 필로티: 모델에서 1층의 벽·외장이 위층보다 뚜렷이 적고 기둥이 서 있으면
+    const pa = facts.pilotisAuto;
+    ch = setAuto('pilotis', !!(pa && pa.open), pa ? '모델 · 1층 벽·외장이 위층의 ' + Math.round(pa.ratio * 100) + '%' + (pa.open ? ' → 필로티로 봄' : ' → 필로티 아님') : '모델에 벽 정보가 없어 필로티가 아닌 것으로 봄') || ch;
+    // 지하층의 용도: 도면의 지하층 실 이름에서. 공연·전시가 있으면 공연장·전시장, 판매·식음·사무·교육이 있으면 거실, 주차·기계·창고뿐이면 주차장·기계실
+    if (facts.nBelow > 0) {
+      const bp = dwg && dwg.pages ? dwg.pages.filter((q) => q.floor && /^B\d/.test(q.floor.key || '')) : [], kinds = {}; let nRoom = 0;
+      for (const q of bp) for (const r of q.rooms || []) { kinds[r.kind] = (kinds[r.kind] || 0) + 1; nRoom++; }
+      const hall = (kinds.exhibit || 0) + (kinds.theater || 0), live = (kinds.shop || 0) + (kinds.cafe || 0) + (kinds.office || 0) + (kinds.edu || 0), svc = (kinds.parking || 0) + (kinds.mep || 0) + (kinds.storage || 0) + (kinds.security || 0);
+      if (nRoom) {
+        const v = hall ? 'hall' : live ? 'room' : 'park';
+        ch = setAuto('bUse', v, '도면 · 지하층 실 ' + nRoom + '개' + (hall ? ' 가운데 공연·전시 ' + hall + '개' : live ? ' 가운데 판매·사무 등 ' + live + '개' : ' 모두 주차·기계·창고')) || ch;
+        if (v !== 'park') { const r = Math.round(Math.max(5, Math.min(100, (hall + live) / Math.max(1, hall + live + svc) * 100)) / 5) * 5; ch = setAuto('bRoom', String(r), '도면 · 지하층 실 개수의 비율(면적이 아니라 개수 기준)') || ch; }
+      } else ch = setAuto('bUse', 'park', '도면에 지하층 실 이름이 없어 주차장·기계실로 봄') || ch;
+    }
+    return ch;
+  }
+  // 칸마다 값이 어디서 왔는지 적는다. 비어 있는 숫자 칸에는 계산에 실제로 쓰는 값을 흐리게 보여 준다
+  function autoTags() {
+    const L = S.law, man = manOf(), src = srcOf(), g = res && res.site && res.site.geo, m = L.map, lu = m && m.lu, byMap = !!(g && g.ok && g.src === 'map');
+    const note = {}, ph = {};
+    const N = (k, t, kind) => { note[k] = { t, kind: kind || 'auto' }; };
+    if (byMap) {
+      N('siteMode', '지도에서 고른 필지 · ' + (m.parcel.addr || ''));
+      N('siteArea', '연속지적도의 필지 도형으로 잰 면적' + (lu && lu.ch && lu.ch.area ? ' · 토지대장 ' + f1(lu.ch.area) + '㎡' : ''));
+      N('north', g.thAuto != null ? '지도는 정북이 위 · 건물을 필지에 맞춰 ' + f1(g.thAuto) + '° 돌려 놓음' : '지도는 정북이 위'); if (g.thAuto != null) ph.north = f1(g.thAuto) + ' (자동)';
+      if (L.ordAuto) N('ord', '필지 주소로 고른 조례');
+      const rd = g.E.filter((e) => e.t === 'road'), lt = g.E.filter((e) => e.t !== 'road');
+      const span = (list) => { if (!list.length) return null; const v = list.map((e) => e.sb), a = Math.min.apply(null, v), b = Math.max.apply(null, v); return (Math.abs(a - b) < 0.05 ? f1(a) : f1(a) + '~' + f1(b)); };
+      const srcTxt = (list) => (list.some((e) => e.sbSrc === 'ord') ? '건축 조례의 대지 안의 공지 기준' : '조례에 값이 없어 건축법 하한');
+      if (rd.length) { ph.sbRoad = span(rd) + ' (자동)'; N('sbRoad', srcTxt(rd)); } else N('sbRoad', '도로에 접한 변을 찾지 못함', 'none');
+      if (lt.length) { ph.sbLot = span(lt) + ' (자동)'; N('sbLot', srcTxt(lt)); }
+      if (L.dzStreet) { ph.hStreet = '지정됨 · 값 확인'; N('hStreet', '토지이용계획: 가로구역별 최고높이 제한지역. 높이 값은 고시에만 있어 읽지 못함', 'need'); } else if (lu && lu.use) { ph.hStreet = '지정 없음 (자동)'; N('hStreet', '토지이용계획에 지정 없음'); }
+      const hg = lu && lu.ch && lu.ch.hg;
+      for (const k of ['gNorth', 'gRoad']) { if (hg === '평지') { ph[k] = '0 (자동)'; N(k, '토지특성조사: 평지'); } else if (hg) N(k, '토지특성조사: ' + hg + ' · 고저차 값은 자료에 없어 0으로 계산', 'need'); else N(k, '지형 자료를 읽지 못해 0으로 계산', 'none'); }
+    }
+    if (facts) {
+      const sa = facts.stairAuto; ph.stairs = sa ? sa.direct + ' (모델)' : '모델에 계단 없음'; N('stairs', sa ? '모델 · 계단실 ' + sa.cores + '곳 가운데 직통계단 ' + sa.direct + '곳' : '모델에서 계단을 찾지 못해 필요한 수만 계산', sa ? 'auto' : 'none');
+      const U = res && res.site && res.site.use, home = U && U.home, un = home ? Math.max(1, Math.round((facts.gfaA || 0) * 0.75 / 85)) : 0;
+      ph.units = home ? un + ' (어림)' : '해당 없음'; N('units', home ? '지상 연면적의 75%를 전용면적으로, 한 세대 85㎡로 어림' : '공동주택이 아니라 쓰지 않는 값');
+      if ((L.bUse || 'park') === 'park') N('bRoom', facts.nBelow > 0 ? '지하층을 주차장·기계실로 보아 쓰지 않는 값' : '지하층이 없어 쓰지 않는 값'); else if (!L.bRoom) { ph.bRoom = '70 (가정)'; N('bRoom', '도면에 근거가 없어 70%로 가정', 'none'); }
+      if (!(facts.nBelow > 0)) N('bUse', '지하층이 없어 쓰지 않는 값');
+      ph.gAvg = '모델에서 읽음'; N('gAvg', '모델의 1층 바닥과 대지 높이');
+      N('pentOff', '모델의 맨 위층 크기로 판단');
+      if (!L.park) N('park', '모델·도면에 주차 구획이 없어 법정 대수만 계산' + (facts.nBelow > 0 && (L.bUse || 'park') === 'park' && facts.gfaB > 0 ? ' · 지하층 ' + int(facts.gfaB) + '㎡에는 대당 35㎡로 어림해 약 ' + Math.floor(facts.gfaB / 35) + '대가 들어감' : ''), 'none');
+      if (!L.land) N('land', '모델·도면에 조경면적이 없어 법정 면적만 계산', 'none');
+    }
+    document.querySelectorAll('[data-law]').forEach((el) => {
+      const k = el.dataset.law, lab = el.closest('label'); if (!lab) return;
+      let tag = lab.querySelector(':scope > .auto-tag');
+      const info = man[k] ? { t: '직접 넣음', kind: 'man' } : src[k] ? { t: src[k], kind: /확인|못함/.test(src[k]) ? 'need' : 'auto' } : note[k] || null;
+      if (el.type === 'number' && k in ph && !man[k]) { if (!el.dataset.ph0) el.dataset.ph0 = el.placeholder || ' '; el.placeholder = ph[k]; } else if (el.dataset.ph0 && man[k]) el.placeholder = el.dataset.ph0.trim();
+      if (!info || !info.t) { if (tag) tag.remove(); return; }
+      if (!tag) { tag = document.createElement('small'); tag.className = 'auto-tag'; lab.appendChild(tag); }
+      const key = info.kind + '|' + info.t; if (tag.dataset.k === key) return; tag.dataset.k = key;
+      tag.className = 'auto-tag is-' + info.kind; tag.textContent = '';
+      const b = document.createElement('b'); b.textContent = info.kind === 'man' ? '직접' : info.kind === 'need' ? '확인' : info.kind === 'none' ? '자료 없음' : '자동'; tag.append(b, document.createTextNode(' ' + info.t));
+      if (info.kind === 'man') { const r = document.createElement('button'); r.type = 'button'; r.setAttribute('data-auto-reset', k); r.textContent = '자동값으로'; tag.append(' ', r); }
+    });
+    const hd = document.querySelector('#siteForm .form-h small'); if (hd) hd.textContent = lu && lu.use ? '필지 번호로 토지이용계획을 읽어 채웠습니다 · 고치면 "직접"으로 바뀝니다' : '토지이용계획확인서에 나오는 것을 고르세요';
+  }
+
   function syncForms() {
     for (const k of ['use', 'system', 'envelope', 'grade', 'site', 'soil']) $('f-' + k).value = S[k];
   }
@@ -145,6 +246,7 @@
     recompute('view', false);
   }
 
+  let autoBusy = false;
   function recompute(level, keepView) {
     if (!model) return;
     if (level !== 'none') {
@@ -167,6 +269,9 @@
     renderPhases();
     renderDwg();
     updateTimeline();
+    // 모델·도면·판정에서 읽어 채울 수 있는 칸을 채운다. 값이 바뀌면 그 값으로 한 번 더 계산한다
+    if (!autoBusy) { autoBusy = true; try { if (autoFill()) { syncLaw(); save(); recompute('none'); } } finally { autoBusy = false; } }
+    autoTags();
   }
 
   // ───────── 표제란·종합 ─────────
@@ -456,6 +561,20 @@
       '<p class="cap">건물의 자리와 방향은 모델에 대지 정보가 없어 자동으로 놓은 것입니다(앞뒤가 뒤집혔을 수 있습니다). 지도에서 건물을 끌어 옮기거나 대지 조건에 정북 방향을 넣어 실제 배치에 맞추면, 띄울 거리와 일조 판정이 그에 따라 바뀝니다.</p>';
     box.hidden = false;
   }
+  // 필지 번호로 읽은 토지이용계획·토지특성을 그대로 적는다: 무엇을 판정에 썼고 무엇은 읽기만 했는지
+  function landCard() {
+    const m = S.law && S.law.map, lu = m && m.lu; if (!lu || !lu.use) return '';
+    const K = { 1: '포함', 2: '저촉', 3: '접함' }, flagOf = (n) => { const f = LU_FLAG.find((x) => x[0].test(n)); return f ? f[1] : /절대보호구역|상대보호구역/.test(n) ? 'dzEdu' : null; };
+    const rows = lu.use.slice().sort((a, b) => a.k - b.k).map((u) => {
+      const isZone = LD.ZONES.some((z) => u.n.replace(/\s+/g, '').indexOf(z.name) === 0), fl = flagOf(u.n);
+      const how = u.k === 3 ? '<span class="tag">이웃 땅의 지정</span>' : isZone || fl ? '<span class="tag is-on">판정에 반영</span>' : LU_INFO.test(u.n) ? '<span class="tag">읽기만 함 · 직접 확인</span>' : '<span class="tag">읽기만 함</span>';
+      return '<tr><th scope="row">' + esc(u.n) + '</th><td>' + (K[u.k] || '') + '</td><td>' + how + '</td></tr>';
+    }).join('');
+    const ch = lu.ch, own = lu.own;
+    return '<div class="card"><h4>이 필지의 토지이용계획에서 읽은 지정 ' + lu.use.length + '건</h4><div class="tblwrap"><table class="tbl tbl-kv"><thead><tr><th>지정</th><th>필지와의 관계</th><th>이 도구에서</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (ch ? '<p class="cap">토지특성조사(' + esc(ch.y) + '년): 지목 ' + esc(ch.jimok) + ' · 토지대장 면적 ' + f1(ch.area) + '㎡ · 이용상황 ' + esc(ch.sit) + ' · 지형 ' + esc(ch.hg) + '·' + esc(ch.frm) + ' · 도로접면 ' + esc(ch.road) + (own && own.kinds.length ? ' · 소유구분 ' + esc(own.kinds.join('·')) : '') + '.</p>' : '') +
+      '<p class="cap">"판정에 반영"은 위의 항목으로 따졌습니다. "읽기만 함"은 높이·용도·절차에 영향을 줄 수 있지만 이 도구가 값을 갖고 있지 않은 지정입니다(예: 대공방어협조구역의 위탁고도, 도시계획시설 저촉, 문화지구의 권장·불허 용도). 자료: 국토교통부 토지이용계획정보·토지특성정보(브이월드 제공).</p></div>';
+  }
   function renderEdges(g) {
     const box = $('siteEdges');
     if (!g.ok) { box.innerHTML = ''; edgeKey = ''; return; }
@@ -497,7 +616,7 @@
     if (g.ok && g.sunOn && g.sun) h += '<h3 class="sec">정북 방향 단면</h3><div class="card"><div class="scrollx">' + C.sunSection(g) + '</div><p class="cap">파란 선 왼쪽 위로는 지을 수 없습니다. 층마다 정북 방향으로 가장 가까운 지점을 기준으로 그렸습니다.</p></div>';
     for (const gr of ST.GROUPS) {
       const li = its.filter((x) => x.grp === gr[0]);
-      if (li.length) h += '<h3 class="sec">' + gr[1] + '</h3>' + checkCards(li, LSTATUS);
+      if (li.length) h += '<h3 class="sec">' + gr[1] + '</h3>' + checkCards(li, LSTATUS) + (gr[0] === 'dist' ? landCard() : '');
     }
     const Z = st.zone;
     const rows = LD.ZONES.map((z) => '<tr' + (Z && Z.id === z.id ? ' class="is-cur"' : '') + '><th scope="row">' + z.name + '</th><td class="num">' + z.bcr + '%</td><td class="num">' + z.far[0] + '~' + z.far[1].toLocaleString('ko-KR') + '%</td><td class="num">' + (z.seoul ? z.seoul[0] + '% · ' + z.seoul[1].toLocaleString('ko-KR') + '%' : '–') + '</td><td class="num">' + (z.cap ? z.cap + '층' : '–') + '</td></tr>').join('');
@@ -1118,6 +1237,9 @@
     let k = pages.findIndex((p) => p.title === pgCur[id]); if (k < 0) k = 0;
     pgCur[id] = pages[k].title;
     const done = pgDone[id] || (pgDone[id] = new Set());
+    // 비어 있을 때 한 쪽의 내용으로 잡혀 숨겨졌던 상자가 나중에 채워지면 그 안의 것이 쪽으로 나뉜다. 그 상자에 남은 숨김 표시를 걷어 내지 않으면 안의 쪽이 모두 비어 보인다
+    const inPage = new Set(); for (const p of pages) for (const el of p.els) inPage.add(el);
+    t.querySelectorAll('.pg-off').forEach((el) => { if (!inPage.has(el)) el.classList.remove('pg-off'); });
     pages.forEach((p, i) => p.els.forEach((el) => el.classList.toggle('pg-off', i !== k)));
     const no = (n) => String(n + 1).padStart(2, '0'), N = pages.length;
     const stat = (p) => (p.n.bad ? '재검토 ' + p.n.bad : p.n.warn ? '확인 ' + p.n.warn : p.n.ok ? '적합 ' + p.n.ok : '');
@@ -1689,9 +1811,22 @@
       zBusy = false;
     };
     if (window.BIM_CONFIG && window.BIM_CONFIG.map === 'vworld' && window.BIM_CONFIG.vworldKey) { $('zoneReadBox').hidden = false; $('zoneReadBtn').addEventListener('click', zoneRead); }
-    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); }, picked: zoneRead,
+    // 필지를 고르면: 필지 번호로 토지이용계획·토지특성·소유구분을, 필지 도형으로 용도지역의 몫을 읽어 대지 조건에 채운다. 못 읽으면 한 점으로 읽는 예전 방법으로
+    const landRead = async (p) => {
+      if (landBusy) return; landBusy = true;
+      const box = $('zoneRead'); box.hidden = false; box.textContent = '필지 번호로 토지이용계획과 토지 특성을 읽는 중입니다…';
+      let info = null, parts = null;
+      try { [info, parts] = await Promise.all([SM.readLand(p.pnu), SM.zoneParts(p).catch(() => null)]); } catch (e) { info = null; }
+      landBusy = false;
+      if (!info || !info.use) { box.textContent = ''; box.hidden = true; zoneRead(); return; }
+      if (!landApply(info, parts, p)) return;
+      const lu = S.law.map.lu, inn = lu.use.filter((u) => u.k !== 3);
+      box.textContent = '필지 번호로 토지이용계획(국토교통부, 브이월드 제공)을 읽어 대지 조건에 채웠습니다: 지정 ' + inn.length + '건' + (lu.ch ? ' · 토지특성 ' + [lu.ch.hg, lu.ch.frm, lu.ch.road].filter(Boolean).join('·') : '') + (lu.own && lu.own.kinds.length ? ' · 소유 ' + lu.own.kinds.join('·') : '') + '. 읽은 지정은 "지역·지구" 쪽에 모두 적었습니다.' + (lu.fail ? ' (' + lu.fail + '개 자료는 응답을 받지 못했습니다.)' : '');
+      autoOrd(S.law.map); syncLaw(); save(); recompute('none');
+    };
+    SM.init({ get: () => S.law.map, set: (v) => { S.law.map = v; autoOrd(v); save(); }, picked: zoneRead, land: landRead,
       // 지도에서 필지를 고르면 그 경계와 면적을 대지로 쓴다(풀면 모델에서 읽기로 돌아간다)
-      parcel: (p) => { aroundBusy = !!p; aroundNote = null; if (S.law.map) delete S.law.map.around; S.law.siteMode = p ? 'map' : 'auto'; if (p) S.law.siteArea = String(Math.round(p.area)); S.law.demo = false; S.law.edges = null; syncForms(); syncLaw(); save(); recompute('none'); },
+      parcel: (p) => { aroundBusy = !!p; aroundNote = null; if (S.law.map) { delete S.law.map.around; delete S.law.map.lu; } for (const k of ['zone', 'zone2', 'zone2Area', 'dup', 'dzFire', 'dzAlt', 'dzView', 'dzPrevent', 'dzProtect', 'dzRestrict', 'dzGb', 'dzHeritage', 'dzAir', 'dzStreet', 'dzEdu', 'northRes', 'pub']) delete srcOf()[k]; if (!p) S.law.dzStreet = false; S.law.siteMode = p ? 'map' : 'auto'; if (p) S.law.siteArea = String(Math.round(p.area)); S.law.demo = false; S.law.edges = null; syncForms(); syncLaw(); save(); recompute('none'); },
       // 필지 둘레에서 읽은 도로·인접 대지·공지를 변마다 적어 넣는다(변 번호는 필지 꼭짓점 순서 그대로)
       around: (p, list) => {
         aroundBusy = false;
@@ -1704,9 +1839,26 @@
         aroundNote = { unsure, roads, open, jimok: Object.keys(jm).join('·').slice(0, 20) };
         S.law.map.around = aroundNote; // 다시 열어도 무엇을 읽어 채웠는지 알 수 있게
         save(); recompute('none');
+        // 정북 쪽 인접 대지의 용도지역(일조 높이 제한을 적용할지 가르는 값)
+        SM.northZone(p, list).then((nz) => {
+          const pc2 = S.law.map && S.law.map.parcel; if (!nz || !pc2 || pc2.pnu !== p.pnu) return;
+          const res2 = nz.names.some((u) => /전용주거지역|일반주거지역/.test(u));
+          const txt = nz.none ? '북쪽을 보는 변이 모두 공지에 접함' : nz.names.length ? '지도 · 정북 쪽' + (nz.road ? ' 도로 건너' : ' 인접 대지') + '의 용도지역 ' + nz.names.join('·') : '정북 쪽의 용도지역을 읽지 못함 · 확인';
+          if (setAuto('northRes', nz.none ? true : nz.names.length ? res2 : !!S.law.northRes, txt)) { syncLaw(); save(); recompute('none'); } else { save(); autoTags(); }
+        }).catch(() => {});
       },
       moved: () => { save(); recompute('none'); } });
+    const markMan = (e) => { const k = e.target && e.target.dataset && e.target.dataset.law; if (!k) return; manOf()[k] = true; delete srcOf()[k]; };
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('[data-auto-reset]'); if (!b) return;
+      e.preventDefault(); const k = b.getAttribute('data-auto-reset'); delete manOf()[k];
+      if (['north', 'sbRoad', 'sbLot', 'hStreet', 'gNorth', 'gRoad', 'gAvg', 'stairs', 'units', 'bRoom', 'park', 'land', 'zone2Area'].indexOf(k) >= 0) S.law[k] = '';
+      const m = S.law.map; if (m && m.lu && m.parcel) landApply({ pnu: m.parcel.pnu, use: m.lu.use, ch: m.lu.ch, own: m.lu.own, fail: m.lu.fail }, m.lu.parts, m.parcel);
+      syncLaw(); save(); recompute('none');
+    });
     for (const id of ['lawForm', 'siteForm']) {
+      $(id).addEventListener('input', markMan, true);
+      $(id).addEventListener('change', markMan, true);
       $(id).addEventListener('input', onLaw);
       $(id).addEventListener('change', onLaw);
       $(id).addEventListener('submit', (e) => e.preventDefault());

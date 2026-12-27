@@ -218,6 +218,69 @@
     });
     return out;
   }
+  // ───── 필지 번호(PNU)로 읽는 토지 자료: 브이월드 국가중점데이터 API(요청 변수와 응답 항목은 브이월드 API 레퍼런스 2026-12-28 확인)
+  //   getLandUseAttr(토지이용계획: 지정 이름과 포함·저촉·접함) · getLandCharacteristics(토지특성: 용도지역 1·2, 지형 높이, 도로접면) · getPossessionAttr(소유구분)
+  const NED = 'https://api.vworld.kr/ned/data/';
+  const fieldsOf = (j, k) => { const b = j && j[k], f = b && b.field; return Array.isArray(f) ? f : f && typeof f === 'object' ? [f] : b ? [] : null; };
+  const str = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, n);
+  async function readLand(pnu) {
+    if (!WEB || !CFG.vworldKey || !/^\d{19}$/.test(String(pnu || ''))) return null;
+    const q = (op) => jsonp(NED + op + '?key=' + encodeURIComponent(CFG.vworldKey) + '&domain=' + encodeURIComponent(location.hostname) + '&format=json&numOfRows=200&pageNo=1&pnu=' + pnu).catch(() => null);
+    const [u, c, o] = await Promise.all([q('getLandUseAttr'), q('getLandCharacteristics'), q('getPossessionAttr')]);
+    const out = { pnu: String(pnu), use: null, ch: null, own: null, fail: 0 };
+    const uf = fieldsOf(u, 'landUses');
+    if (uf) { const seen = new Set(); out.use = []; for (const r of uf) { const n = str(r.prposAreaDstrcCodeNm, 60), k = +r.cnflcAt || 0; if (!n || seen.has(n + k)) continue; seen.add(n + k); out.use.push({ n, c: str(r.prposAreaDstrcCode, 12), k }); } out.use = out.use.slice(0, 80); } else out.fail++;
+    const cf = fieldsOf(c, 'landCharacteristicss');
+    if (cf) { const r = cf.slice().sort((a, b) => (+b.stdrYear || 0) - (+a.stdrYear || 0))[0]; if (r) out.ch = { y: str(r.stdrYear, 4), jimok: str(r.lndcgrCodeNm, 12), area: +r.lndpclAr || 0, z1: str(r.prposArea1Nm, 30), z2: str(r.prposArea2Nm, 30), sit: str(r.ladUseSittnNm, 20), hg: str(r.tpgrphHgCodeNm, 10), frm: str(r.tpgrphFrmCodeNm, 12), road: str(r.roadSideCodeNm, 12) }; } else out.fail++;
+    const of = fieldsOf(o, 'possessions');
+    if (of) { const kinds = []; for (const r of of) { const k = str(r.posesnSeCodeNm, 16); if (k && kinds.indexOf(k) < 0) kinds.push(k); } out.own = { kinds: kinds.slice(0, 6), n: of.length }; } else out.fail++;
+    return out;
+  }
+  // 필지 전체에 걸린 용도지역과 그 몫: 필지를 감싸는 네모 안의 용도지역 도형을 받아, 필지 안에 고르게 찍은 점이 어느 지역에 드는지 센다
+  async function zoneParts(p) {
+    if (!WEB || !CFG.vworldKey || !p || !p.ring || p.ring.length < 3) return null;
+    const kc = 111320 * Math.cos(p.lat * Math.PI / 180), R = p.ring;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const q of R) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+    const box = 'BOX(' + [p.lng + x0 / kc, p.lat + y0 / 111320, p.lng + x1 / kc, p.lat + y1 / 111320].map((v) => v.toFixed(7)).join(',') + ')';
+    const base = VW + 'data?service=data&request=GetFeature&version=2.0&format=json&errorformat=json&geometry=true&size=30&crs=EPSG:4326&key=' + encodeURIComponent(CFG.vworldKey) + '&domain=' + encodeURIComponent(location.hostname) + '&geomFilter=' + encodeURIComponent(box) + '&data=';
+    const runs = await Promise.all(['LT_C_UQ111', 'LT_C_UQ112', 'LT_C_UQ113', 'LT_C_UQ114'].map((d) => jsonp(base + d).catch(() => null)));
+    if (runs.every((r) => !r)) return null;
+    const zones = []; // { name, polys: [[ring(E–N m), …구멍]] }
+    for (const j of runs) {
+      const r = j && j.response, fs = r && r.status === 'OK' ? ((((r.result || {}).featureCollection || {}).features) || []) : [];
+      for (const f of fs) {
+        const name = str((f.properties || {}).uname, 40).replace(/\s+/g, ''), g = f.geometry; if (!name || !g) continue;
+        const polys = (g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : []).map((pg) => (pg || []).map((ring) => (ring || []).map((q) => [(q[0] - p.lng) * kc, (q[1] - p.lat) * 111320])));
+        zones.push({ name, polys });
+      }
+    }
+    if (!zones.length) return [];
+    const inPoly = (x, y, pg) => { let c = false; for (const ring of pg) if (inRing(x, y, ring)) c = !c; return c; };
+    const step = Math.max(0.5, Math.sqrt((x1 - x0) * (y1 - y0) / 4000)), cnt = {}; let tot = 0;
+    for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) {
+      if (!inRing(x, y, R)) continue; tot++;
+      for (const z of zones) if (z.polys.some((pg) => inPoly(x, y, pg))) { cnt[z.name] = (cnt[z.name] || 0) + 1; break; }
+    }
+    if (!tot) return [];
+    return Object.keys(cnt).map((n) => ({ name: n, share: cnt[n] / tot })).filter((z) => z.share >= 0.01).sort((a, b) => b.share - a.share);
+  }
+  // 정북 쪽 인접 대지의 용도지역: 북쪽을 보는 변(긴 것부터 셋) 바깥의 한 점에서 읽는다. 도로에 접한 변이면 도로를 건너, 공지에 접한 변은 건너뛴다
+  async function northZone(p, edges) {
+    if (!WEB || !CFG.vworldKey || !p || !p.ring) return null;
+    const kc = 111320 * Math.cos(p.lat * Math.PI / 180), R = p.ring, n = R.length, cand = [];
+    for (let i = 0; i < n; i++) { const a = R[i], b = R[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy); if (len < 2) continue; const nx = -dy / len, ny = dx / len; if (ny < 0.5) continue; const e = (edges && edges[i]) || {}; if (e.t === 'open') continue; cand.push({ len, x: (a[0] + b[0]) / 2 + nx * ((e.t === 'road' ? +e.w || 8 : 0) + 4), y: (a[1] + b[1]) / 2 + ny * ((e.t === 'road' ? +e.w || 8 : 0) + 4), road: e.t === 'road' }); }
+    if (!cand.length) return { names: [], none: true };
+    cand.sort((a, b) => b.len - a.len);
+    const base = VW + 'data?service=data&request=GetFeature&version=2.0&format=json&errorformat=json&geometry=false&size=5&crs=EPSG:4326&key=' + encodeURIComponent(CFG.vworldKey) + '&domain=' + encodeURIComponent(location.hostname) + '&data=LT_C_UQ111&geomFilter=';
+    const names = []; let ok = 0;
+    for (const c of cand.slice(0, 3)) {
+      let j = null; try { j = await jsonp(base + encodeURIComponent('POINT(' + (p.lng + c.x / kc).toFixed(7) + ' ' + (p.lat + c.y / 111320).toFixed(7) + ')')); } catch (e) { continue; }
+      const r = j && j.response; if (!r || (r.status !== 'OK' && r.status !== 'NOT_FOUND')) continue; ok++;
+      const fs = r.status === 'OK' ? ((((r.result || {}).featureCollection || {}).features) || []) : [];
+      for (const f of fs) { const u = str((f.properties || {}).uname, 40).replace(/\s+/g, ''); if (u && names.indexOf(u) < 0) names.push(u); }
+    }
+    return ok ? { names, road: cand[0].road } : null;
+  }
   async function webSearch(q) {
     const base = VW + 'search?service=search&request=search&version=2.0&crs=EPSG:4326&size=5&page=1&format=json&errorformat=json&key=' + encodeURIComponent(CFG.vworldKey) + '&query=' + encodeURIComponent(q.slice(0, 120));
     const runs = await Promise.all(['&type=address&category=road', '&type=address&category=parcel', '&type=place'].map((x) => jsonp(base + x).catch(() => null)));
@@ -511,7 +574,7 @@
       parcel: { pnu: p.pnu, addr: p.addr, jibun: p.jibun, jimok: p.jimok, jiga: p.jiga, area: Math.round(p.area * 10) / 10, ring: p.ring } }));
     pickClear();
     if (io.parcel) io.parcel(p);            // 경계와 면적을 대지로
-    if (io.picked) setTimeout(io.picked, 0); // 용도지역·지구
+    if (io.land) setTimeout(() => io.land(p), 0); else if (io.picked) setTimeout(io.picked, 0); // 토지이용계획·토지특성(필지 번호로), 안 되면 한 점의 용도지역·지구
     // 둘레의 도로와 인접 대지
     msg('필지 둘레의 도로와 인접 대지를 읽는 중입니다.');
     let around = null;
@@ -565,7 +628,7 @@
       $('mapTools').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('button[data-map]'); if (b) act(b.dataset.map); });
       bindDrag();
     },
-    readZones, canRead() { const s = st(); return !!(WEB && CFG.vworldKey && s && isFinite(s.lat)); },
+    readZones, readLand, zoneParts, northZone, canRead() { const s = st(); return !!(WEB && CFG.vworldKey && s && isFinite(s.lat)); },
     // 대지 형상이 바뀔 때마다
     update(g) { geo = g; if (!started) return; if (WEB) webDraw(); else { drawOverlay(); tools(); } },
     // 대지 분석 탭이 열릴 때: 저장해 둔 위치가 있으면 지도를 다시 받는다

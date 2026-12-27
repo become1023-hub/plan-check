@@ -698,3 +698,14 @@ body.is-gate{overflow:hidden}
 @media (prefers-reduced-motion:reduce){.gate *,.gate *::before,.gate *::after{animation:none!important;transition:none!important}}
 button.tb-kicker{border:0;background:none;padding:0;cursor:pointer;color:var(--ink)}
 @media print{.gate{display:none!important}}
+
+/* 자동으로 채운 칸의 출처 */
+.auto-tag{display:block;margin-top:5px;font-size:10.5px;line-height:1.4;font-weight:400;color:var(--ink-3);letter-spacing:0;overflow-wrap:anywhere}
+.auto-tag b{display:inline-block;margin-right:2px;padding:0 4px;border:1px solid currentColor;font-weight:500;font-size:9.5px;line-height:1.45}
+.auto-tag.is-auto b{color:var(--ink-2)}
+.auto-tag.is-need{color:var(--red)}
+.auto-tag.is-none b,.auto-tag.is-man b{color:var(--ink-3)}
+.auto-tag button{border:0;background:none;padding:0;margin-left:2px;font:inherit;color:var(--ink);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+label.chk>.auto-tag{flex-basis:100%;margin:2px 0 0 26px}
+.checks-inline label.chk{flex-wrap:wrap}
+.tag.is-on{border-color:var(--ink);color:var(--ink)}

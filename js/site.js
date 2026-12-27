@@ -602,7 +602,7 @@
     ['dzHeritage', '역사문화환경 보존지역'], ['dzAir', '비행안전구역·장애물 제한표면'], ['dzGb', '개발제한구역']
   ];
   const DEFAULTS = { map: null, siteMode: 'auto', rectW: '', rectD: '', offN: '', offW: '', north: '', edges: null, edgeDir: null, sbRoad: '', sbLot: '', hStreet: '', altH: '', airH: '', dzEdu: '',
-    dzFire: false, dzAlt: false, dzView: false, dzPrevent: false, dzProtect: false, dzRestrict: false, dzHeritage: false, dzAir: false, dzGb: false };
+    dzFire: false, dzAlt: false, dzView: false, dzPrevent: false, dzProtect: false, dzRestrict: false, dzHeritage: false, dzAir: false, dzGb: false, dzStreet: false, man: null, src: null };
 
   function analyze(f, s, d, use, sys) {
     f = LW.legal(f, s);   // 옥탑·필로티·평균 지표면을 반영한 법규용 높이·층수·면적
@@ -711,7 +711,7 @@
 
     // ── 지역·지구 추가 규제 ──
     {
-      const mat = sys.mat, any = DZ.some((x) => L[x[0]]) || L.dzEdu;
+      const mat = sys.mat, any = DZ.some((x) => L[x[0]]) || L.dzEdu || (L.dzStreet && !num(L.hStreet));
       if (L.dzFire) add({ id: 'dzFire', grp: 'dist', title: '방화지구', status: mat === 'timber' ? 'bad' : mat === 'steel' ? 'warn' : 'ok', value: '주요구조부·지붕·외벽 내화구조', why: '방화지구 안에서는 건축물의 주요구조부와 지붕, 외벽을 내화구조로 해야 합니다. 지붕 위에 올리는 공작물과 높이 3 m 이상 공작물은 주요부를 불연재료로 합니다.' + (mat === 'timber' ? ' 목구조는 내화 성능을 인정받은 부재가 아니면 지을 수 없습니다.' : mat === 'steel' ? ' 철골은 내화 피복이 필요하고, 외벽도 내화구조여야 하므로 커튼월 뒤에 내화 성능을 갖춘 층간 구획이 필요합니다.' : ' 철근콘크리트 구조는 내화구조 요건을 만족합니다. 외벽이 커튼월이면 외벽의 내화 성능을 따로 확인하세요.'), fix: mat === 'timber' ? '구조 형식을 바꾸거나, 인정받은 내화 목구조를 전제로 하세요.' : '', law: [BA + ' 제51조', BE + ' 제58조', LU + ' 제37조①3호'] });
       if (L.dzAlt) { const h = num(L.altH), over = h && H > h + 0.05; add({ id: 'dzAlt', grp: 'dist', title: '고도지구', status: !h ? 'warn' : over ? 'bad' : 'ok', value: h ? '높이 ' + r1(H) + ' m / 최고 ' + r1(h) + ' m' : '최고높이를 넣으세요', why: '고도지구에서는 도시·군관리계획으로 정한 높이를 넘는 건축물을 지을 수 없습니다.' + (h ? ' 이 계획안은 ' + r1(H) + ' m입니다.' : ' 해당 고도지구의 결정 고시에서 최고높이를 찾아 넣으세요.') + ' 건축물이 고도지구에 걸치기만 해도 대지 전체에 고도지구 규정이 적용됩니다.', fix: over ? '높이를 ' + r1(h) + ' m 이하로 낮추세요.' : '', law: [LE + ' 제74조', LU + ' 제37조①2호·제84조①'] }); }
       if (L.dzView) add({ id: 'dzView', grp: 'dist', title: '경관지구', status: 'warn', value: '조례의 건폐율·높이·형태 제한', why: '경관지구에서는 도시계획 조례가 건폐율, 용적률, 높이, 건축물의 최대 너비, 색채, 조경을 따로 정하고, 경관을 해친다고 정한 건축물은 지을 수 없습니다. 자연경관·시가지경관·특화경관지구 가운데 어느 것인지에 따라 기준이 다릅니다.', fix: '해당 조례의 건폐율·용적률은 위의 "조례 값 직접 입력"에, 높이는 최고높이 칸에 넣어 다시 판정하세요.', law: [LE + ' 제31조②·제72조'] });
@@ -727,10 +727,12 @@
         else why += ' 이 계획안의 용도는 금지 시설에 해당하지 않습니다.';
         add({ id: 'dzEdu', grp: 'dist', title: '교육환경보호구역(' + (abs ? '절대' : '상대') + ')', status, value: hotel ? (abs ? '숙박시설 금지' : '심의 대상') : '용도상 해당 없음', why, fix: hotel && abs ? '대지나 용도를 바꿔야 합니다.' : '', law: ['교육환경 보호에 관한 법률 제8조·제9조'] });
       }
+      if (L.dzStreet && !num(L.hStreet)) add({ id: 'dzStreet', grp: 'dist', title: '가로구역별 최고높이 제한지역', status: 'warn', value: '지정됨 · 높이는 고시 확인', why: '토지이용계획에 이 필지가 가로구역별 최고높이 제한지역으로 나옵니다. 허가권자가 가로구역을 단위로 건축물의 높이를 지정·공고한 곳이라, 그 높이를 넘겨 지을 수 없습니다. 높이 값은 시·군·구의 고시와 도면에만 있고 이 도구가 읽는 자료에는 없습니다. 지금은 이 제한을 뺀 나머지 높이 한도로만 계산했습니다.', fix: '시·군·구 건축과나 도시계획 포털에서 이 가로구역의 최고높이(기준높이·최고높이)를 확인해 대지 조건의 "가로구역별 최고높이"에 넣으면 최대 규모와 높이 판정에 반영됩니다.', law: ['건축법 제60조'] });
       if (L.dzHeritage) add({ id: 'dzHeritage', grp: 'dist', title: '역사문화환경 보존지역', status: 'warn', value: '허가 전 영향 검토', why: '지정문화유산의 외곽 경계에서 500 m 안(조례로 정한 범위)에서는 건축 허가 전에 그 문화유산에 미치는 영향을 검토받습니다. 문화유산마다 고시된 행위기준(구역별 최고높이, 지붕 형태 등) 안이면 검토를 생략합니다.', fix: '해당 문화유산의 허용기준 고시에서 대지가 속한 구역의 높이 한도를 찾아 최고높이 칸에 넣으세요.', law: ['문화유산의 보존 및 활용에 관한 법률 제13조'] });
       if (L.dzAir) { const h = num(L.airH), over = h && H > h + 0.05; add({ id: 'dzAir', grp: 'dist', title: '비행안전구역·장애물 제한표면', status: !h ? 'warn' : over ? 'bad' : 'ok', value: h ? '높이 ' + r1(H) + ' m / 한도 ' + r1(h) + ' m' : '제한 높이를 넣으세요', why: '공항 주변의 장애물 제한표면이나 군 비행장의 비행안전구역에서는 그 표면 높이 이상의 건축물을 지을 수 없습니다. 제한 높이는 활주로에서의 거리와 대지의 표고에 따라 정해지므로 관할 기관에 확인해야 합니다.', fix: over ? '높이를 제한 아래로 낮추세요.' : '', law: ['공항시설법 제34조', '군사기지 및 군사시설 보호법 제10조'] }); }
       if (L.dzGb) add({ id: 'dzGb', grp: 'dist', title: '개발제한구역', status: 'bad', value: '원칙적으로 건축 불가', why: '개발제한구역에서는 건축물의 건축과 용도 변경, 토지의 형질 변경을 할 수 없습니다. 공원, 실외 체육시설, 주민 공동시설처럼 법이 열거한 시설만 허가를 받아 지을 수 있습니다.', fix: '이 용도와 규모의 건축물은 개발제한구역 밖의 대지에서 계획해야 합니다.', law: ['개발제한구역의 지정 및 관리에 관한 특별조치법 제12조'] });
-      if (!any) add({ id: 'dzNone', grp: 'dist', title: '지역·지구 지정 여부', status: 'info', value: '해당하는 것을 고르세요', why: '용도지역과 별개로 대지에 겹쳐 지정되는 규제가 있습니다. 토지이음의 토지이용계획확인서에 방화지구, 고도지구, 경관지구, 교육환경보호구역, 역사문화환경 보존지역, 비행안전구역, 개발제한구역 같은 이름이 보이면 위에서 골라 주세요. 고르면 계획안과 맞춰 판정합니다.', law: [LU + ' 제37조', LE + ' 제72조~제82조'] });
+      const luRead = !!(L.map && L.map.lu && L.map.lu.use);
+      if (!any) add({ id: 'dzNone', grp: 'dist', title: '지역·지구 지정 여부', status: 'info', value: luRead ? '판정에 쓰는 지구 없음' : '해당하는 것을 고르세요', why: '용도지역과 별개로 대지에 겹쳐 지정되는 규제가 있습니다. 토지이음의 토지이용계획확인서에 방화지구, 고도지구, 경관지구, 교육환경보호구역, 역사문화환경 보존지역, 비행안전구역, 개발제한구역 같은 이름이 보이면 위에서 골라 주세요. 고르면 계획안과 맞춰 판정합니다.', law: [LU + ' 제37조', LE + ' 제72조~제82조'] });
       // 과밀부담금(서울)
       const main = U.c === 'office' || U.c === 'research' ? 25000 : U.c === 'retail' ? 15000 : 0;
       if (L.ord === 'seoul' && main && tot >= main) add({ id: 'crowd', grp: 'dist', title: '과밀부담금(서울)', status: 'warn', value: '부과 대상 · 건축비의 10%', why: '서울특별시에서 연면적 ' + n0(main) + '㎡ 이상인 ' + (U.c === 'retail' ? '판매용' : '업무용') + ' 건축물을 지으면 과밀부담금을 냅니다. 표준건축비로 계산한 건축비의 10%이고, 주차장 면적과 기초공제 면적(' + n0(main) + '㎡)은 빼고 계산합니다. 공사비 탭의 금액에는 들어 있지 않습니다.', fix: '', law: ['수도권정비계획법 제12조·제14조', '수도권정비계획법 시행령 제3조·제16조·제17조'] });
