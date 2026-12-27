@@ -203,20 +203,60 @@
     if (!dwgPromise) dwgPromise = import(DWG_PKG + 'dist/libredwg-web.js').then((m) => m.LibreDwg.create(DWG_PKG + 'wasm').then((lib) => ({ lib, T: m.Dwg_File_Type })));
     return dwgPromise.catch((e) => { dwgPromise = null; throw e; });
   }
-  function read3dm(rhino, bytes) {
+  // 3DM 읽기는 두 단계다. read3dmPart가 문서 하나(파일 전체 또는 잘라 만든 묶음)에서 개체를 꺼내 상태에 쌓고,
+  // finish3dm이 블록 참조를 풀어 결과를 만든다. 작은 파일은 한 번에, 큰 파일은 묶음마다 read3dmPart를 부른다.
+  const lc = (v) => String(v || '').toLowerCase();
+  const newState3dm = () => ({ slots: [], members: new Map(), idefs: null, scale: null, noMesh: 0, hidden: 0, boxed: 0 });
+  const mul4 = (a, b) => { // 4x4 행 우선
+    const o = new Array(16).fill(0);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) for (let k = 0; k < 4; k++) o[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
+    return o;
+  };
+  const xfSoup = (src, xf) => {
+    if (!xf) return src;
+    const out = new Float32Array(src.length);
+    for (let k = 0; k < src.length; k += 3) {
+      const x = src[k], y = src[k + 1], z = src[k + 2];
+      out[k] = xf[0] * x + xf[1] * y + xf[2] * z + xf[3]; out[k + 1] = xf[4] * x + xf[5] * y + xf[6] * z + xf[7]; out[k + 2] = xf[8] * x + xf[9] * y + xf[10] * z + xf[11];
+    }
+    return out;
+  };
+  const joinParts = (parts) => {
+    if (parts.length === 1) return parts[0];
+    let len = 0; for (const q of parts) len += q.length;
+    const pos = new Float32Array(len); let o = 0;
+    for (const q of parts) { pos.set(q, o); o += q.length; }
+    return pos;
+  };
+  function read3dmPart(rhino, bytes, st) {
     const doc = rhino.File3dm.fromByteArray(bytes);
     if (!doc) throw new Error('3DM 파일을 열 수 없습니다. Rhino에서 다시 저장해 보세요.');
-    const warnings = [];
-    let scale = 0.001;
-    try { const us = doc.settings().modelUnitSystem; const val = us && us.value != null ? us.value : us; if (RHINO_UNITS[val]) scale = RHINO_UNITS[val]; } catch (e) { /* 기본 mm */ }
+    const free = (o) => { try { if (o && typeof o.delete === 'function') o.delete(); } catch (e) { /* 이미 돌려준 것 */ } };
+    if (st.scale == null) {
+      let scale = 0.001;
+      try { const us = doc.settings().modelUnitSystem; const val = us && us.value != null ? us.value : us; if (RHINO_UNITS[val]) scale = RHINO_UNITS[val]; } catch (e) { /* 기본 mm */ }
+      st.scale = scale;
+    }
+    if (!st.idefs) {
+      st.idefs = new Map();
+      try {
+        const idefs = doc.instanceDefinitions();
+        for (let i = 0; i < idefs.count; i++) {
+          const d = idefs.get(i);
+          if (!d) continue;
+          let ids = [];
+          try { ids = d.getObjectIds() || []; } catch (e) { ids = []; }
+          st.idefs.set(lc(d.id), Array.from(ids, lc));
+          free(d);
+        }
+      } catch (e) { /* 블록 정의 없음 */ }
+    }
     const layers = doc.layers();
     const layerName = (idx) => {
       try { const l = layers.get(idx); return { name: l.fullPath || l.name || '', visible: l.visible !== false }; } catch (e) { return { name: '', visible: true }; }
     };
     const OT = rhino.ObjectType;
-    const objects = [];
-    let noMesh = 0, hidden = 0;
-    const meshSoup = (mesh, xf) => {
+    const meshSoup = (mesh) => {
       let P = null, I = null;
       try {
         const j = mesh.toThreejsJSON();
@@ -225,7 +265,7 @@
       } catch (e) {
         const vs = mesh.vertices(), fs = mesh.faces();
         P = [];
-        for (let i = 0; i < vs.count; i++) { const p = vs.get(i); P.push(p[0], p[1], p[2]); }
+        for (let i = 0; i < vs.count; i++) { const q = vs.get(i); P.push(q[0], q[1], q[2]); }
         I = [];
         for (let i = 0; i < fs.count; i++) { const f = fs.get(i); I.push(f[0], f[1], f[2]); if (f[3] !== f[2]) I.push(f[0], f[2], f[3]); }
       }
@@ -233,9 +273,7 @@
       const out = new Float32Array((cnt - (cnt % 3)) * 3);
       for (let i = 0; i < out.length / 3; i++) {
         const k = (I ? I[i] : i) * 3;
-        let x = P[k], y = P[k + 1], z = P[k + 2];
-        if (xf) { const nx = xf[0] * x + xf[1] * y + xf[2] * z + xf[3], ny = xf[4] * x + xf[5] * y + xf[6] * z + xf[7], nz = xf[8] * x + xf[9] * y + xf[10] * z + xf[11]; x = nx; y = ny; z = nz; }
-        out[i * 3] = x; out[i * 3 + 1] = y; out[i * 3 + 2] = z;
+        out[i * 3] = P[k]; out[i * 3 + 1] = P[k + 1]; out[i * 3 + 2] = P[k + 2];
       }
       return out;
     };
@@ -256,87 +294,236 @@
       }
       if (pts.length < 3) return null;
       const out = new Float32Array(pts.length * 3);
-      pts.forEach((p, i) => { out[i * 3] = p[0]; out[i * 3 + 1] = p[1]; out[i * 3 + 2] = p[2] || 0; });
+      pts.forEach((q, i) => { out[i * 3] = q[0]; out[i * 3 + 1] = q[1]; out[i * 3 + 2] = q[2] || 0; });
       return out;
     };
-    const free = (o) => { try { if (o && typeof o.delete === 'function') o.delete(); } catch (e) { /* 이미 돌려준 것 */ } };
-    const collect = (geo, xf, parts) => {
+    const collect = (geo, parts) => {
       const t = geo.objectType;
-      if (t === OT.Mesh) parts.push(meshSoup(geo, xf));
+      if (t === OT.Mesh) parts.push(meshSoup(geo));
       else if (t === OT.Brep) {
         const faces = geo.faces();
         let got = 0;
         for (let i = 0; i < faces.count; i++) {
           const face = faces.get(i);
           const m = face.getMesh(rhino.MeshType.Any);
-          if (m) { parts.push(meshSoup(m, xf)); got++; free(m); }
+          if (m) { parts.push(meshSoup(m)); got++; free(m); }
           free(face);
         }
         free(faces);
-        if (!got) noMesh++;
+        if (!got) st.noMesh++;
       } else if (t === OT.Extrusion) {
         const m = geo.getMesh(rhino.MeshType.Any);
-        if (m) { parts.push(meshSoup(m, xf)); free(m); } else noMesh++;
+        if (m) { parts.push(meshSoup(m)); free(m); } else st.noMesh++;
       } else if (t === OT.SubD) {
-        noMesh++;
+        st.noMesh++;
       }
     };
-    const mul = (a, b) => { // 4x4 행 우선
-      const o = new Array(16).fill(0);
-      for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) for (let k = 0; k < 4; k++) o[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
-      return o;
-    };
     const table = doc.objects();
-    const idefs = doc.instanceDefinitions();
-    const expand = (geo, xf, parts, depth) => {
-      if (geo.objectType === OT.InstanceReference && depth < 4) {
-        let m = null;
-        try { m = geo.xform.toFloatArray(true); } catch (e) { m = null; }
-        const next = m ? (xf ? mul(xf, m) : m) : xf;
-        let def = null;
-        try { def = idefs.findId(geo.parentIdefId); } catch (e) { def = null; }
-        if (!def) return;
-        for (const id of def.getObjectIds()) {
-          const ch = table.findId(id);
-          if (!ch) continue;
-          const cg = ch.geometry();
-          try { expand(cg, next, parts, depth + 1); } finally { free(cg); free(ch); }
-        }
-        free(def);
-      } else collect(geo, xf, parts);
-    };
     for (let i = 0; i < table.count; i++) {
       const ro = table.get(i);
       const attr = ro.attributes();
-      const an = { idef: attr.isInstanceDefinitionObject, layer: attr.layerIndex, visible: attr.visible, name: attr.name };
+      const an = { idef: attr.isInstanceDefinitionObject, layer: attr.layerIndex, visible: attr.visible, name: attr.name, id: lc(attr.id) };
       free(attr);
-      if (an.idef) { free(ro); continue; }
-      const lay = layerName(an.layer);
-      if (!lay.visible || an.visible === false) { hidden++; free(ro); continue; }
-      const parts = [];
       const geo = ro.geometry();
-      try { expand(geo, null, parts, 0); } catch (e) { /* 다음 개체 */ }
-      let len = 0;
-      for (const p of parts) len += p.length;
-      if (!len) {
-        const hint = root.BimModel && root.BimModel.hintCat;
-        if (hint && (hint(lay.name) === 'site' || hint(an.name) === 'site')) {
-          const line = curvePoints(geo);
-          if (line) objects.push({ name: an.name || lay.name || 'site', layer: lay.name, cat: 'site', pos: new Float32Array(0), line });
+      try {
+        let ref = null;
+        if (geo.objectType === OT.InstanceReference) {
+          let m = null;
+          try { m = geo.xform.toFloatArray(true); } catch (e) { m = null; }
+          ref = { idef: lc(geo.parentIdefId), xf: m };
         }
-        free(geo); free(ro);
-        continue;
-      }
-      free(geo); free(ro);
-      const pos = new Float32Array(len);
-      let o = 0;
-      for (const p of parts) { pos.set(p, o); o += p.length; }
-      objects.push({ name: an.name || lay.name || 'object', layer: lay.name, cat: null, pos });
+        if (an.idef) { // 블록 정의에 속한 개체: 형상만 보관해 두었다가 참조를 풀 때 쓴다
+          if (ref) st.members.set(an.id, { ref });
+          else { const parts = []; try { collect(geo, parts); } catch (e) { /* 다음 개체 */ } st.members.set(an.id, { parts }); }
+          continue;
+        }
+        const lay = layerName(an.layer);
+        if (!lay.visible || an.visible === false) { st.hidden++; continue; }
+        if (ref) { st.slots.push({ name: an.name, layer: lay.name, ref }); continue; }
+        const parts = [];
+        try { collect(geo, parts); } catch (e) { /* 다음 개체 */ }
+        let len = 0;
+        for (const q of parts) len += q.length;
+        if (!len) {
+          const hint = root.BimModel && root.BimModel.hintCat;
+          if (hint && (hint(lay.name) === 'site' || hint(an.name) === 'site')) {
+            const line = curvePoints(geo);
+            if (line) st.slots.push({ obj: { name: an.name || lay.name || 'site', layer: lay.name, cat: 'site', pos: new Float32Array(0), line } });
+          }
+          continue;
+        }
+        st.slots.push({ obj: { name: an.name || lay.name || 'object', layer: lay.name, cat: null, pos: joinParts(parts) } });
+      } finally { free(geo); free(ro); }
     }
-    if (noMesh) warnings.push('메시가 저장되지 않은 개체 ' + noMesh + '개는 읽지 못했습니다. Rhino에서 음영(Shaded) 뷰로 한 번 본 뒤 저장하면 렌더 메시가 함께 저장됩니다.');
-    if (hidden) warnings.push('숨긴 레이어의 개체 ' + hidden + '개는 제외했습니다.');
     try { doc.delete(); } catch (e) { /* 무시 */ }
-    return { objects, scale, warnings };
+  }
+  // 블록 참조를 풀어 개체 목록을 만든다. 참조를 푼 형상이 지나치게 커지면(같은 블록을 수없이 복사한 경우) 그 참조는 상자로 대신한다.
+  const REF_BUDGET = 240e6; // 참조를 풀어 생기는 좌표 값의 상한(약 1 GB)
+  function finish3dm(st) {
+    const objects = [];
+    let spent = 0;
+    const sizeOf = (ref, depth) => { // 풀었을 때의 좌표 값 개수
+      if (depth >= 4) return 0;
+      const ids = st.idefs && st.idefs.get(ref.idef);
+      if (!ids) return 0;
+      let n = 0;
+      for (const id of ids) { const m = st.members.get(id); if (!m) continue; if (m.ref) n += sizeOf(m.ref, depth + 1); else for (const q of m.parts) n += q.length; }
+      return n;
+    };
+    const expand = (ref, xf, parts, depth) => {
+      if (depth >= 4) return;
+      const next = ref.xf ? (xf ? mul4(xf, ref.xf) : ref.xf) : xf;
+      const ids = st.idefs && st.idefs.get(ref.idef);
+      if (!ids) return;
+      for (const id of ids) {
+        const m = st.members.get(id);
+        if (!m) continue;
+        if (m.ref) expand(m.ref, next, parts, depth + 1);
+        else for (const q of m.parts) parts.push(xfSoup(q, next));
+      }
+    };
+    const boxOf = (parts) => { // 점 묶음들의 경계 상자를 삼각형 12개로
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (const q of parts) for (let k = 0; k < q.length; k += 3) { const x = q[k], y = q[k + 1], z = q[k + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+      if (!(x1 >= x0)) return null;
+      const P = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
+      const F = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+      const out = new Float32Array(108);
+      F.forEach((f, i) => f.forEach((v, j) => { out[i * 9 + j * 3] = P[v][0]; out[i * 9 + j * 3 + 1] = P[v][1]; out[i * 9 + j * 3 + 2] = P[v][2]; }));
+      return out;
+    };
+    for (const sl of st.slots) {
+      if (sl.obj) { objects.push(sl.obj); continue; }
+      const need = sizeOf(sl.ref, 0);
+      if (!need) continue;
+      let pos;
+      if (spent + need > REF_BUDGET) { // 한 번만 풀어 상자를 잰 뒤 버린다
+        const one = []; expand(sl.ref, null, one, 0);
+        pos = boxOf(one); st.boxed++;
+        if (!pos) continue;
+      } else {
+        const parts = []; expand(sl.ref, null, parts, 0);
+        pos = joinParts(parts); spent += pos.length;
+      }
+      objects.push({ name: sl.name || sl.layer || 'object', layer: sl.layer, cat: null, pos });
+    }
+    st.slots = []; st.members = new Map();
+    const warnings = [];
+    if (st.noMesh) warnings.push('메시가 저장되지 않은 개체 ' + st.noMesh + '개는 읽지 못했습니다. Rhino에서 음영(Shaded) 뷰로 한 번 본 뒤 저장하면 렌더 메시가 함께 저장됩니다.');
+    if (st.hidden) warnings.push('숨긴 레이어의 개체 ' + st.hidden + '개는 제외했습니다.');
+    if (st.boxed) warnings.push('같은 블록이 매우 많이 복사돼 있어, 블록 ' + st.boxed + '개는 상자 모양으로만 읽었습니다.');
+    return { objects, scale: st.scale == null ? 0.001 : st.scale, warnings };
+  }
+  function read3dm(rhino, bytes) {
+    const st = newState3dm();
+    read3dmPart(rhino, bytes, st);
+    return finish3dm(st);
+  }
+
+  // ───────── 큰 3DM: 개체 표를 잘라 조금씩 읽는다 ─────────
+  // 읽기 모듈은 메모리를 2 GB까지만 쓸 수 있고, 파일을 통째로 열면 파일 크기의 다섯 배쯤이 든다(137 MB → 약 700 MB).
+  // 그래서 파일의 차례(표 목록)만 먼저 훑고, 개체 표의 레코드를 수십 MB씩 묶어 나머지 표(레이어·블록 정의 등)와 함께
+  // 작은 3DM으로 다시 짜서 차례로 읽는다. 한 번에 드는 메모리는 묶음 크기로 정해지므로 파일 전체 크기와 무관하다.
+  const T3 = { OBJ_TABLE: 0x10000013, OBJ_REC: 0x20008070, USER_TABLE: 0x10000017, BITMAP_TABLE: 0x10000016, HISTORY_TABLE: 0x10000026, EOF: 0x00007FFF, END_TABLE: 0xFFFFFFFF, SHORT: 0x80000000 };
+  const CFG3DM = { batch: 40e6, whole: 96e6 }; // 묶음 크기, 통째로 읽는 한계
+  // 파일을 조금씩 읽는 창(연속해서 읽을 때 디스크를 덜 건드린다)
+  function fileWindow(file, span) {
+    let a = 0, buf = null;
+    return async (pos, n) => {
+      if (!buf || pos < a || pos + n > a + buf.byteLength) { a = pos; buf = await file.slice(pos, Math.min(file.size, pos + Math.max(n, span))).arrayBuffer(); }
+      if (pos + n > a + buf.byteLength) return null;
+      return new DataView(buf, pos - a, n);
+    };
+  }
+  async function scan3dm(file) {
+    const size = file.size, rd = fileWindow(file, 65536);
+    const h = await rd(0, 32);
+    if (!h) return null;
+    let sig = ''; for (let i = 0; i < 32; i++) sig += String.fromCharCode(h.getUint8(i));
+    if (sig.slice(0, 24) !== '3D Geometry File Format ') return null;
+    const ver = parseInt(sig.slice(24).trim(), 10);
+    if (!(ver >= 50)) return null; // 옛 형식(길이 4바이트)은 통째로 읽는다
+    const head = async (pos) => {
+      const d = await rd(pos, 12);
+      if (!d) return null;
+      const tc = d.getUint32(0, true), lo = d.getUint32(4, true), hi = d.getInt32(8, true);
+      const short = tc >= T3.SHORT, len = short ? 0 : hi * 4294967296 + lo;
+      if (len < 0 || pos + 12 + len > size) return null;
+      return { pos, tc, len };
+    };
+    const tops = []; let pos = 32, ot = null, eof = null;
+    while (pos + 12 <= size) {
+      const c = await head(pos);
+      if (!c) return null;
+      tops.push(c);
+      if (c.tc === T3.OBJ_TABLE && !ot) ot = c;
+      if (c.tc === T3.EOF) { eof = c; break; }
+      pos += 12 + c.len;
+    }
+    if (!ot || !eof) return null;
+    const recs = []; let q = ot.pos + 12; const end = q + ot.len;
+    while (q + 12 <= end) {
+      const c = await head(q);
+      if (!c) return null;
+      if (c.tc === T3.END_TABLE) break;
+      recs.push({ pos: q, len: 12 + c.len });
+      q += 12 + c.len;
+    }
+    return { ver, tops, ot, eof, recs };
+  }
+  const le64 = (dv, off, v) => { dv.setUint32(off, v % 4294967296, true); dv.setUint32(off + 4, Math.floor(v / 4294967296), true); };
+  const emptyTable = (tc) => { const b = new Uint8Array(24), d = new DataView(b.buffer); d.setUint32(0, tc, true); le64(d, 4, 12); d.setUint32(12, T3.END_TABLE, true); return b; };
+  async function read3dmFile(file, newRhino, tick) {
+    const toc = await scan3dm(file);
+    if (!toc) return null;
+    const bytesOf = async (a, n) => new Uint8Array(await file.slice(a, a + n).arrayBuffer());
+    // 개체 표 앞뒤의 나머지 표. 플러그인 자료(사용자 표)·기록·큰 그림 표는 읽는 데 쓰지 않으므로 뺀다.
+    const pre = [], post = [];
+    const otEnd = toc.ot.pos + 12 + toc.ot.len;
+    pre.push(await bytesOf(0, 32));
+    for (const c of toc.tops) {
+      if (c === toc.ot || c === toc.eof) continue;
+      const to = c.pos < toc.ot.pos ? pre : post;
+      if (c.tc === T3.USER_TABLE || c.tc === T3.HISTORY_TABLE) { if (c.tc === T3.HISTORY_TABLE) to.push(emptyTable(c.tc)); continue; }
+      if (c.tc === T3.BITMAP_TABLE && c.len > 4e6) { to.push(emptyTable(c.tc)); continue; }
+      to.push(await bytesOf(c.pos, 12 + c.len));
+    }
+    const preLen = pre.reduce((n, b) => n + b.length, 0), postLen = post.reduce((n, b) => n + b.length, 0);
+    const mini = async (a, n) => { // 레코드 구간 [a, a+n)만 담은 3DM
+      const total = preLen + 12 + n + 12 + postLen + 20, out = new Uint8Array(total), dv = new DataView(out.buffer);
+      let o = 0;
+      for (const b of pre) { out.set(b, o); o += b.length; }
+      dv.setUint32(o, T3.OBJ_TABLE, true); le64(dv, o + 4, n + 12); o += 12;
+      if (n) { out.set(await bytesOf(a, n), o); o += n; }
+      dv.setUint32(o, T3.END_TABLE, true); o += 12;
+      for (const b of post) { out.set(b, o); o += b.length; }
+      dv.setUint32(o, T3.EOF, true); le64(dv, o + 4, 8); le64(dv, o + 12, total);
+      return out;
+    };
+    // 레코드를 차례대로 묶는다(한 레코드가 묶음보다 크면 혼자 한 묶음)
+    const groups = [];
+    let g = null;
+    for (const r of toc.recs) {
+      if (g && g.n + r.len > CFG3DM.batch) { groups.push(g); g = null; }
+      if (!g) g = { a: r.pos, n: 0 };
+      g.n += r.len;
+    }
+    if (g) groups.push(g);
+    if (!groups.length) groups.push({ a: toc.ot.pos + 12, n: 0 });
+    const st = newState3dm();
+    let rhino = await newRhino(), done = 0;
+    const totalBytes = groups.reduce((n, x) => n + x.n, 0) || 1;
+    for (let i = 0; i < groups.length; i++) {
+      const x = groups[i];
+      // 읽기 모듈의 메모리는 줄지 않으므로, 많이 불었으면 새로 띄운다
+      if (rhino.HEAPU8 && (rhino.HEAPU8.length > 5e8 || rhino.HEAPU8.length + x.n * 10 > 1.7e9)) rhino = await newRhino();
+      let bytes = await mini(x.a, x.n);
+      read3dmPart(rhino, bytes, st);
+      bytes = null; done += x.n;
+      if (tick) await tick(0.3 + 0.5 * done / totalBytes, '3DM 형상 변환 · ' + Math.round(done / 1e6) + ' / ' + Math.round(totalBytes / 1e6) + ' MB');
+    }
+    rhino = null;
+    return finish3dm(st);
   }
 
   // ───────── 한 덩어리 메시를 연결 요소로 분리 ─────────
@@ -445,25 +632,37 @@
       if (!r.objects.length) throw new Error('IFC 파일에서 건물 요소를 찾지 못했습니다. 내보낼 때 3D 형상(Body)이 포함됐는지 확인하세요.');
     } else if (ext === '3dm') {
       await tick(0.1, 'Rhino 읽기 모듈 준비');
-      let rhino;
-      try { rhino = await getRhino(); } catch (e) {
-        throw new Error('Rhino 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.');
-      }
-      await tick(0.3, '3DM 형상 변환');
       const mb = Math.round((file.size || 0) / 1e6);
-      let bytes;
-      try { bytes = new Uint8Array(await file.arrayBuffer()); } catch (e) {
-        rhinoPromise = null;
-        throw new Error('파일을 열지 못했습니다(' + mb + ' MB). 파일이 클라우드에만 있는 상태(OneDrive·iCloud의 온라인 전용)이거나 옮겨졌을 수 있습니다. 컴퓨터에 내려받은 뒤 다시 넣어 주세요. [' + ((e && (e.name || e.message)) || '읽기 오류') + ']');
-      }
-      let r;
-      try { r = read3dm(rhino, bytes); } catch (e) {
-        rhinoPromise = null; // 멈춘 읽기 모듈은 다시 쓰지 않는다
+      const newRhino = async () => { rhinoPromise = null; try { return await getRhino(); } finally { rhinoPromise = null; } };
+      const explain = (e, where) => {
         const why = String((e && (e.message || e.name)) || e || '');
-        if (/3DM 파일을 열 수 없습니다/.test(why)) throw e;
-        if (/memory|alloc|abort|range|out of|grow/i.test(why) || mb >= 60) throw new Error('모델이 커서(' + mb + ' MB) 브라우저 메모리가 모자랐습니다. 다른 탭과 프로그램을 닫고 이 화면을 새로고침한 뒤 다시 넣어 보세요. 그래도 안 되면 Rhino에서 건물만 골라 내보내기(Export Selected)로 지형·등고선·가구·나무를 뺀 파일을 넣어 주세요. [' + why.slice(0, 120) + ']');
-        throw new Error('3DM 파일을 읽는 중 멈췄습니다. Rhino에서 다른 이름으로 다시 저장해 넣어 보세요. [' + why.slice(0, 120) + ']');
-      } finally { bytes = null; }
+        if (/3DM 파일을 열 수 없습니다/.test(why)) return e;
+        if (e && /NotReadable|NotFound|Security/i.test(e.name || '')) return new Error('파일을 열지 못했습니다(' + mb + ' MB). 파일이 클라우드에만 있는 상태(OneDrive·iCloud의 온라인 전용)이거나 옮겨졌을 수 있습니다. 컴퓨터에 내려받은 뒤 다시 넣어 주세요. [' + e.name + ']');
+        if (/memory|alloc|abort|range|out of|grow|null function|unreachable/i.test(why) || mb >= 60) return new Error('모델이 커서(' + mb + ' MB) 브라우저 메모리가 모자랐습니다' + where + '. 다른 탭과 프로그램을 닫고 이 화면을 새로고침한 뒤 다시 넣어 보세요. 그래도 안 되면 Rhino에서 건물만 골라 내보내기(Export Selected)로 지형·등고선·가구·나무를 뺀 파일을 넣어 주세요. [' + why.slice(0, 120) + ']');
+        return new Error('3DM 파일을 읽는 중 멈췄습니다. Rhino에서 다른 이름으로 다시 저장해 넣어 보세요. [' + why.slice(0, 120) + ']');
+      };
+      let r = null;
+      if (file.size > CFG3DM.whole && typeof file.slice === 'function') {
+        // 큰 파일: 개체 표를 잘라 차례로 읽는다
+        let rh0;
+        try { rh0 = await getRhino(); } catch (e) { throw new Error('Rhino 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.'); }
+        rh0 = null;
+        await tick(0.3, '3DM 형상 변환');
+        try { r = await read3dmFile(file, newRhino, tick); } catch (e) { rhinoPromise = null; throw explain(e, '(나눠 읽는 중)'); }
+      }
+      if (!r) {
+        let rhino;
+        try { rhino = await getRhino(); } catch (e) {
+          throw new Error('Rhino 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.');
+        }
+        await tick(0.3, '3DM 형상 변환');
+        let bytes;
+        try { bytes = new Uint8Array(await file.arrayBuffer()); } catch (e) {
+          rhinoPromise = null;
+          throw new Error('파일을 열지 못했습니다(' + mb + ' MB). 파일이 클라우드에만 있는 상태(OneDrive·iCloud의 온라인 전용)이거나 옮겨졌을 수 있습니다. 컴퓨터에 내려받은 뒤 다시 넣어 주세요. [' + ((e && (e.name || e.message)) || '읽기 오류') + ']');
+        }
+        try { r = read3dm(rhino, bytes); } catch (e) { rhinoPromise = null; throw explain(e, ''); } finally { bytes = null; }
+      }
       rhinoPromise = null; // 읽기 모듈이 잡은 메모리는 줄어들지 않으므로, 다 읽었으면 통째로 버린다
       model.objects = r.objects; model.warnings = r.warnings;
       model.unitScale = 1; scaleBy(model, r.scale); setUp(model, 'z');
@@ -537,7 +736,7 @@
     return model;
   }
 
-  const api = { load, setUnit, setUp, FORMATS, EXPORT_GUIDE, extOf, parseOBJ, parseSTL, read3dm, readSkp, splitComponents, extent, tri2d };
+  const api = { load, setUnit, setUp, FORMATS, EXPORT_GUIDE, extOf, parseOBJ, parseSTL, read3dm, read3dmFile, scan3dm, CFG3DM, readSkp, splitComponents, extent, tri2d };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BimLoaders = api;
 })(typeof self !== 'undefined' ? self : this);
