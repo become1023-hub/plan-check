@@ -34,35 +34,54 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <link rel="stylesheet" href="css/mono.css">
 </head>
 <body>
-<section class="gate" id="gate" aria-label="시작">
-  <div class="gate-pg" id="gateIntro">
-    <header class="gate-top"><span class="tb-kicker">PLAN CHECK</span><div class="theme" role="group" aria-label="화면 밝기"><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button></div></header>
-    <div class="gate-main">
-      <p class="gate-k">건축계획안 시공 검토</p>
-      <h1>BIM<br>시공 시뮬레이션</h1>
-      <ol class="gate-list">
-        <li><i>01</i><b>계획안</b><span>모델 · 도면</span></li><li><i>02</i><b>대지 분석</b><span>용도지역 · 건축선 · 높이</span></li>
-        <li><i>03</i><b>법규</b><span>피난 · 구조 · 소방</span></li><li><i>04</i><b>구조</b><span>스팬 · 층고 · 부재</span></li>
-        <li><i>05</i><b>시공·공정</b><span>공법 · 4D 재생</span></li><li><i>06</i><b>공사비</b><span>직접비 · 간접비</span></li>
-        <li><i>07</i><b>절감</b><span>대안</span></li><li><i>08</i><b>위험</b><span>변동 · 지연 · 안전</span></li>
-      </ol>
-      <div class="gate-act"><button type="button" class="btn btn-primary gate-go" id="gateStart">시작 <span aria-hidden="true">→</span></button></div>
-    </div>
-  </div>
-  <div class="gate-pg" id="gateLoad" hidden>
-    <header class="gate-top"><span class="tb-kicker">PLAN CHECK</span><button type="button" class="btn btn-ghost" id="gateBack">← 처음</button></header>
-    <div class="gate-main">
-      <p class="gate-k">00 · 준비</p>
-      <h1>모델 · 도면</h1>
-      <div class="gate-drops">
-        <button type="button" class="gate-drop" id="gateModel"><small>01 · 모델</small><b>3DM · SKP · RVT · DWG · IFC</b><span id="gateModelSt">파일 고르기 · 끌어다 놓기</span></button>
-        <button type="button" class="gate-drop" id="gatePdf"><small>02 · 도면 · 선택</small><b>PDF 평면도</b><span id="gatePdfSt">여러 장 가능</span></button>
+<section class="gate" id="gate" aria-label="시작" data-pg="intro">
+  <div class="gx-sheet">
+    <header class="gx-top">
+      <span class="gx-logo">PLAN CHECK</span>
+      <nav class="gx-steps" aria-label="순서">
+        <button type="button" data-gate-go="intro" data-cad="처음으로"><i>00</i>시작</button>
+        <button type="button" data-gate-go="load" data-cad="파일 넣는 화면으로"><i>01</i>모델 · 도면</button>
+        <button type="button" data-gate-go="sim" id="gateStep2" aria-disabled="true" data-cad="모델을 먼저 넣어 주세요"><i>02</i>시뮬레이션</button>
+      </nav>
+      <div class="theme" role="group" aria-label="화면 밝기"><button type="button" data-theme-set="light" aria-pressed="false" data-cad="밝은 화면">Light</button><button type="button" data-theme-set="dark" aria-pressed="false" data-cad="어두운 화면">Dark</button></div>
+    </header>
+
+    <div class="gx-gl" aria-hidden="true"><i></i><span>G.L ±0</span></div>
+
+    <div class="gate-pg" id="gateIntro">
+      <div class="gx-stand">
+        <p class="gx-k">건축계획안 시공 검토</p>
+        <h1 class="gx-t">BIM 시공 시뮬레이션</h1>
       </div>
-      <p class="gate-note" id="gateStatus" aria-live="polite"></p>
-      <div id="gateError"></div>
-      <div class="gate-act"><button type="button" class="btn btn-primary gate-go" id="gateRun" disabled>시뮬레이션 시작 <span aria-hidden="true">→</span></button><span class="gate-fine">브라우저 안에서만 처리 · 전송 없음</span></div>
-      <input type="file" id="gateModelIn" hidden accept=".3dm,.skp,.ifc,.rvt,.dwg"><input type="file" id="gatePdfIn" hidden multiple accept=".pdf">
+      <div class="gx-under">
+        <div class="gx-act"><span class="gx-btn"><button type="button" class="gx-go" id="gateStart" data-cad="01 모델 · 도면으로">시작 <span aria-hidden="true">→</span></button><kbd aria-hidden="true">Enter</kbd></span></div>
+        <ol class="gx-index" aria-label="검토 순서"><li data-cad-tip="01 계획안 — 모델 · 도면"><i>01</i>계획안</li><li data-cad-tip="02 대지 분석 — 용도지역 · 건축선 · 높이"><i>02</i>대지 분석</li><li data-cad-tip="03 법규 — 피난 · 구조 · 소방"><i>03</i>법규</li><li data-cad-tip="04 구조 — 스팬 · 층고 · 부재"><i>04</i>구조</li><li data-cad-tip="05 시공·공정 — 공법 · 4D 재생"><i>05</i>시공·공정</li><li data-cad-tip="06 공사비 — 직접비 · 간접비"><i>06</i>공사비</li><li data-cad-tip="07 절감 — 대안 비교"><i>07</i>절감</li><li data-cad-tip="08 위험 — 변동 · 지연 · 안전"><i>08</i>위험</li></ol>
+      </div>
     </div>
+
+    <div class="gate-pg" id="gateLoad" hidden>
+      <div class="gx-stand">
+        <div class="gx-head"><div><p class="gx-k">검토할 계획안</p><h1 class="gx-t">모델 · 도면</h1></div><p class="gx-fine">파일은 이 브라우저 안에서만 읽습니다 · 전송 없음</p></div>
+        <div class="gx-frames">
+          <button type="button" class="gx-frame" id="gateModel" data-cad="모델 파일 고르기"><i class="gx-fill" aria-hidden="true"></i><small>01 · 모델</small><b id="gateModelT">3DM · SKP · RVT · DWG · IFC</b><span id="gateModelSt">파일 고르기 · 끌어다 놓기</span></button>
+          <button type="button" class="gx-frame" id="gatePdf" data-cad="도면 PDF 고르기"><i class="gx-fill" aria-hidden="true"></i><small>02 · 도면 · 선택</small><b id="gatePdfT">PDF 평면도</b><span id="gatePdfSt">여러 장 가능</span></button>
+        </div>
+      </div>
+      <div class="gx-under">
+        <div class="gx-act"><span class="gx-btn"><button type="button" class="gx-go" id="gateRun" aria-disabled="true" data-cad="모델을 먼저 넣어 주세요">시뮬레이션 시작 <span aria-hidden="true">→</span></button><kbd aria-hidden="true">Enter</kbd></span></div>
+        <div id="gateError" class="gx-err"></div>
+        <input type="file" id="gateModelIn" hidden accept=".3dm,.skp,.ifc,.rvt,.dwg"><input type="file" id="gatePdfIn" hidden multiple accept=".pdf">
+      </div>
+    </div>
+
+    <footer class="gx-bot">
+      <div class="gx-cmdbox">
+        <svg class="gx-ucs" data-cad-origin="4.5,33.5" viewBox="0 0 38 38" width="38" height="38" aria-hidden="true"><path d="M4.5 3v30.5H35M4.5 3l-2.5 5M4.5 3l2.5 5M35 33.5l-5-2.5M35 33.5l-5 2.5"/><rect x="2" y="31" width="5" height="5"/><text x="10.5" y="9.5">Y</text><text x="28" y="28.5">X</text></svg>
+        <p class="gx-cmd"><b>명령</b><span id="gateStatus" aria-live="polite"></span><i aria-hidden="true"></i></p>
+      </div>
+      <div class="gx-scale" aria-hidden="true"><i></i><span>0</span><span>5</span><span>10 m</span></div>
+      <dl class="gx-tb"><div><dt>Sheet</dt><dd id="gateSheet">A-000</dd></div><div><dt>Date</dt><dd id="gateDate">—</dd></div></dl>
+    </footer>
   </div>
 </section>
 <div class="app">
@@ -353,6 +372,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <script src="js/charts.js"></script>
 <script src="js/sitemap.js"></script>
 <script src="js/pdfplan.js"></script>
+<script src="js/cadcur.js"></script>
 <script src="js/ui.js"></script>
 <div id="report" aria-label="검토 보고서"></div>
 <div class="curtain" id="curtain" aria-hidden="true"><b id="curNo"></b><span id="curName"></span></div>

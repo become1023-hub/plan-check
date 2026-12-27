@@ -895,24 +895,79 @@
 
   // ───────── 시작: 첫 화면 → 모델·도면 넣기 → 시뮬레이션 시작 ─────────
   const full = () => ({ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight });
+  const CAD = window.BimCad;
+  let gateFirst = true, gateMoving = false, gateBusyN = 0;
   function gateShow(which) { // 'intro' | 'load' | null(닫기)
     const g = $('gate'); if (!g) return;
     g.hidden = !which; document.body.classList.toggle('is-gate', !!which);
     $('gateIntro').hidden = which !== 'intro'; $('gateLoad').hidden = which !== 'load';
     const pg = which === 'intro' ? $('gateIntro') : which === 'load' ? $('gateLoad') : null;
-    if (pg) { pg.classList.remove('is-enter'); void pg.offsetWidth; pg.classList.add('is-enter'); }
-    if (which === 'load') gateSync();
+    if (pg) { pg.classList.remove('is-enter', 'is-leave'); void pg.offsetWidth; pg.classList.add('is-enter'); }
+    if (which) {
+      g.dataset.pg = which; g.scrollTop = 0;
+      g.querySelectorAll('[data-gate-go]').forEach((b) => { if (b.getAttribute('data-gate-go') === which) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+      $('gateSheet').textContent = which === 'intro' ? 'A-000' : 'A-001';
+    }
+    g.classList.toggle('is-first', !!which && gateFirst);
+    if (CAD) {
+      CAD.attach(g); CAD.show(!!which);
+      // 처음 들어왔을 때는 십자선이 원점에서 제목 옆으로 와서 선다
+      if (which === 'intro' && gateFirst) setTimeout(() => { const t = pg.querySelector('.gx-t'); if (!t || g.hidden || g.dataset.pg !== 'intro') return; const r = t.getBoundingClientRect(); CAD.park(Math.round(r.right + 54), Math.round(r.top - 64)); }, 500);
+      else if (which) setTimeout(() => CAD.refresh(), 60);
+    }
+    if (which) gateFirst = false;
+    gateSync(); gateSay('');
   }
-  function gateSay(text) { const el = $('gateStatus'); if (el) el.textContent = text || ''; }
+  // 두 쪽 사이는 막을 내리지 않고, 선 위의 것들이 가라앉았다가 새로 솟는다
+  function gateGo(which) {
+    const g = $('gate'); if (!g || gateMoving) return;
+    const cur = g.hidden ? null : g.dataset.pg;
+    if (cur === which) return;
+    const calm = !cur || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (calm) { gateShow(which); return; }
+    const pg = cur === 'intro' ? $('gateIntro') : $('gateLoad');
+    gateMoving = true; pg.classList.remove('is-enter'); pg.classList.add('is-leave');
+    setTimeout(() => { gateMoving = false; gateShow(which); }, 330);
+  }
+  function gateRun() {
+    if (!model || model.sample || !facts) { gateSay('모델을 먼저 넣어 주세요'); return; }
+    curtainRun('01', '계획안', full(), () => { gateShow(null); tabShown = ''; showTab('plan', true); $('panel').scrollTop = 0; if (V.ok()) V.fit(); });
+  }
+  // 명령줄: 할 말이 없으면 지금 할 수 있는 일을 적는다
+  function gatePrompt() {
+    const g = $('gate'); if (!g || g.hidden) return '';
+    if (g.dataset.pg === 'intro') return '시작 · Enter';
+    const ok = !!(model && !model.sample && facts);
+    return !ok ? '모델 파일 지정 — 고르기 또는 끌어다 놓기' : !dwg ? '도면 추가(선택) 또는 시뮬레이션 시작 · Enter' : '시뮬레이션 시작 · Enter';
+  }
+  function gateSay(text) { const el = $('gateStatus'); if (el) { const t = text || gatePrompt(); if (el.textContent !== t) el.textContent = t; } }
+  // 읽는 동안 파일 칸에 해치가 아래에서부터 차오른다
+  function gateProg(kind, p) {
+    const el = $(kind === 'pdf' ? 'gatePdf' : 'gateModel'); if (!el) return;
+    const fill = el.querySelector('.gx-fill'), st = $(kind === 'pdf' ? 'gatePdfSt' : 'gateModelSt');
+    if (p == null) { el.classList.remove('is-busy'); el.style.removeProperty('--p'); if (fill) fill.removeAttribute('data-p'); gateBusyN = Math.max(0, gateBusyN - 1); if (CAD) CAD.busy(gateBusyN > 0); return; }
+    if (!el.classList.contains('is-busy')) { el.classList.add('is-busy'); el.classList.remove('is-done'); gateBusyN++; if (CAD) CAD.busy(true); }
+    const v = Math.max(0, Math.min(1, +p || 0)), pc = Math.round(v * 100) + '%';
+    el.style.setProperty('--p', v.toFixed(3)); if (fill) fill.setAttribute('data-p', pc);
+    if (st) st.textContent = '읽는 중 · ' + pc;
+  }
   // 넣은 파일의 상태를 넣기 화면에 적는다
   function gateSync() {
     if (!$('gateRun')) return;
     const ok = !!(model && !model.sample && facts);
-    $('gateModel').classList.toggle('is-done', ok);
-    $('gateModelSt').textContent = ok ? model.name + ' · 요소 ' + int(model.objects.length) + '개 · ' + $('tbSize').textContent + ' · ' + $('tbGfa').textContent : '파일 고르기 · 끌어다 놓기';
-    $('gatePdf').classList.toggle('is-done', !!dwg);
-    $('gatePdfSt').textContent = dwg ? dwg.pages.length + '장 · 층 ' + dwg.sum.floors.length + '개 · 실 ' + dwg.sum.rooms + '개' : '여러 장 가능';
-    $('gateRun').disabled = !ok;
+    if (!$('gateModel').classList.contains('is-busy')) {
+      $('gateModel').classList.toggle('is-done', ok);
+      $('gateModelT').textContent = ok ? model.name : '3DM · SKP · RVT · DWG · IFC';
+      $('gateModelSt').textContent = ok ? '요소 ' + int(model.objects.length) + '개 · ' + $('tbSize').textContent + ' · ' + $('tbGfa').textContent : '파일 고르기 · 끌어다 놓기';
+      $('gateModel').setAttribute('data-cad', ok ? '다른 모델로 바꾸기' : '모델 파일 고르기');
+    }
+    if (!$('gatePdf').classList.contains('is-busy')) {
+      $('gatePdf').classList.toggle('is-done', !!dwg);
+      $('gatePdfT').textContent = dwg ? 'PDF 도면 ' + dwg.pages.length + '장' : 'PDF 평면도';
+      $('gatePdfSt').textContent = dwg ? '층 ' + dwg.sum.floors.length + '개 · 실 ' + dwg.sum.rooms + '개' : '파일 고르기 · 끌어다 놓기 · 여러 장';
+      $('gatePdf').setAttribute('data-cad', dwg ? '도면 더 넣기' : '도면 PDF 고르기');
+    }
+    [$('gateRun'), $('gateStep2')].forEach((b) => { if (!b) return; b.setAttribute('aria-disabled', ok ? 'false' : 'true'); b.setAttribute('data-cad', ok ? '검토 시작 · 01 계획안부터' : '모델을 먼저 넣어 주세요'); });
   }
 
   // 새 챕터의 내용이 위에서부터 차례로 떠오른다
@@ -1303,12 +1358,12 @@
     msg.hidden = false; msg.textContent = '모델을 읽는 중…';
     $('loadError').innerHTML = '';
     try {
-      $('gateError').innerHTML = ''; gateSay('모델을 읽는 중…');
-      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; gateSay(msg.textContent); });
+      $('gateError').innerHTML = ''; gateProg('model', 0); gateSay(file.name + ' · 모델을 읽는 중…');
+      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; gateProg('model', p); gateSay(file.name + ' · ' + msg.textContent); });
       msg.hidden = true;
       setModel(m);
       showTab('plan');
-      gateSay(''); gateSync();
+      gateProg('model', null); gateSync(); gateSay('');
     } catch (e) {
       msg.hidden = true;
       if (e && e.guide) {
@@ -1318,7 +1373,7 @@
       }
       showTab('plan');
       $('loadError').scrollIntoView({ block: 'nearest' });
-      $('gateError').innerHTML = $('loadError').innerHTML; gateSay(''); gateSync();
+      gateProg('model', null); $('gateError').innerHTML = $('loadError').innerHTML; gateSync(); gateSay('');
     }
   }
 
@@ -1326,6 +1381,8 @@
   async function openFiles(list) {
     const files = Array.from(list || []);
     const pdfs = files.filter((f) => /\.pdf$/i.test(f.name)), mdl = files.find((f) => !/\.pdf$/i.test(f.name));
+    if (!files.length) return;
+    const g = $('gate'); if (g && !g.hidden && g.dataset.pg === 'intro') gateShow('load');
     if (mdl) await openFile(mdl);
     if (pdfs.length) await openPdfs(pdfs);
   }
@@ -1344,8 +1401,8 @@
     if (!PDF) return;
     msg.hidden = false; msg.textContent = '도면을 읽는 중…';
     try {
-      gateSay('도면을 읽는 중…');
-      const r = await PDF.read(files, (p, name) => { msg.textContent = '도면을 읽는 중 · ' + name + ' · ' + Math.round(p * 100) + '%'; gateSay(msg.textContent); });
+      $('gateError').innerHTML = ''; gateProg('pdf', 0); gateSay('도면을 읽는 중…');
+      const r = await PDF.read(files, (p, name) => { msg.textContent = '도면을 읽는 중 · ' + name + ' · ' + Math.round(p * 100) + '%'; gateProg('pdf', p); gateSay(msg.textContent); });
       const old = dwg && dwg.pages ? dwg.pages.filter((p) => !files.some((f) => f.name === p.file)) : [];
       const pages = old.concat(r.pages);
       dwg = { pages, sum: PDF.combine(pages), on: true, off: null, useOn: true, prevUse: null, ai: null, err: '' };
@@ -1354,11 +1411,11 @@
       showTab('plan');
       recompute('view', true);
       const el = $('dwgBox'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
-      gateSay(''); gateSync();
+      gateProg('pdf', null); gateSync(); gateSay('');
     } catch (e) {
       msg.hidden = true;
       $('loadError').innerHTML = '<div class="alert"><b>도면 PDF를 읽지 못했습니다.</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
-      $('gateError').innerHTML = $('loadError').innerHTML; gateSay(''); gateSync();
+      gateProg('pdf', null); $('gateError').innerHTML = $('loadError').innerHTML; gateSync(); gateSay('');
     }
   }
   const zs = (z) => (z == null ? '—' : (z > 0 ? '+' : z < 0 ? '−' : '±') + Math.abs(z).toFixed(2));
@@ -1453,10 +1510,12 @@
     // 끌어다 놓기
     let depth = 0;
     const drop = $('vpDrop');
-    window.addEventListener('dragenter', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0) { depth++; drop.hidden = false; e.preventDefault(); } });
-    window.addEventListener('dragover', (e) => { if (!drop.hidden) e.preventDefault(); });
-    window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
-    window.addEventListener('drop', (e) => { depth = 0; drop.hidden = true; if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); openFiles(e.dataTransfer.files); } });
+    const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0);
+    const gateDrag = (v) => { const g = $('gate'); if (!g) return; const was = g.classList.contains('is-drag'); g.classList.toggle('is-drag', !!v && !g.hidden); if (!!v !== was && !g.hidden) gateSay(v ? '여기에 놓으면 읽습니다 — 모델 3DM · SKP · RVT · DWG · IFC, 도면 PDF' : ''); };
+    window.addEventListener('dragenter', (e) => { if (hasFiles(e)) { depth++; drop.hidden = false; gateDrag(true); e.preventDefault(); } });
+    window.addEventListener('dragover', (e) => { if (!drop.hidden || hasFiles(e)) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; } });
+    window.addEventListener('dragleave', (e) => { depth = Math.max(0, depth - 1); if (!depth || !e.relatedTarget) { depth = 0; drop.hidden = true; gateDrag(false); } });
+    window.addEventListener('drop', (e) => { depth = 0; drop.hidden = true; gateDrag(false); if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); openFiles(e.dataTransfer.files); } });
 
     $('condForm').addEventListener('submit', (e) => e.preventDefault());
     $('rateForm').addEventListener('submit', (e) => e.preventDefault());
@@ -1650,13 +1709,15 @@
     bind();
     initTheme();
     $('btnReport').addEventListener('click', openReport);
-    $('gateStart').addEventListener('click', () => curtainRun('00', '모델 · 도면', full(), () => gateShow('load')));
-    $('gateBack').addEventListener('click', () => gateShow('intro'));
+    $('gateStart').addEventListener('click', () => gateGo('load'));
+    $('gate').addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-gate-go]'); if (!b) return; const k = b.getAttribute('data-gate-go'); if (k === 'sim') gateRun(); else gateGo(k); });
+    document.addEventListener('keydown', (e) => { const g = $('gate'); if (e.key !== 'Enter' || !g || g.hidden || e.isComposing || e.repeat) return; const t = e.target; if (t && t.closest && t.closest('button,a,input,select,textarea,dialog')) return; e.preventDefault(); if (g.dataset.pg === 'intro') gateGo('load'); else gateRun(); });
+    { const d = new Date(), z = (n) => String(n).padStart(2, '0'); $('gateDate').textContent = d.getFullYear() + '.' + z(d.getMonth() + 1) + '.' + z(d.getDate()); }
     $('gateModel').addEventListener('click', () => $('gateModelIn').click());
     $('gatePdf').addEventListener('click', () => $('gatePdfIn').click());
     $('gateModelIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs); });
     $('gatePdfIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs); });
-    $('gateRun').addEventListener('click', () => { if (!model || !facts) return; curtainRun('01', '계획안', full(), () => { gateShow(null); tabShown = ''; showTab('plan', true); $('panel').scrollTop = 0; if (V.ok()) V.fit(); }); });
+    $('gateRun').addEventListener('click', gateRun);
     $('btnHome').addEventListener('click', () => curtainRun('00', '모델 · 도면', full(), () => gateShow('load')));
     document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#report [data-rp]'); if (!b) return; const k = b.getAttribute('data-rp'); if (k === 'close') closeReport(); else if (k === 'print') window.print(); else if (k === 'html') saveReportHTML(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('is-report')) closeReport(); });
