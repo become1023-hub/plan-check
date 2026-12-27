@@ -259,6 +259,7 @@
       pts.forEach((p, i) => { out[i * 3] = p[0]; out[i * 3 + 1] = p[1]; out[i * 3 + 2] = p[2] || 0; });
       return out;
     };
+    const free = (o) => { try { if (o && typeof o.delete === 'function') o.delete(); } catch (e) { /* 이미 돌려준 것 */ } };
     const collect = (geo, xf, parts) => {
       const t = geo.objectType;
       if (t === OT.Mesh) parts.push(meshSoup(geo, xf));
@@ -268,13 +269,14 @@
         for (let i = 0; i < faces.count; i++) {
           const face = faces.get(i);
           const m = face.getMesh(rhino.MeshType.Any);
-          if (m) { parts.push(meshSoup(m, xf)); got++; m.delete && m.delete(); }
-          face.delete && face.delete();
+          if (m) { parts.push(meshSoup(m, xf)); got++; free(m); }
+          free(face);
         }
+        free(faces);
         if (!got) noMesh++;
       } else if (t === OT.Extrusion) {
         const m = geo.getMesh(rhino.MeshType.Any);
-        if (m) { parts.push(meshSoup(m, xf)); m.delete && m.delete(); } else noMesh++;
+        if (m) { parts.push(meshSoup(m, xf)); free(m); } else noMesh++;
       } else if (t === OT.SubD) {
         noMesh++;
       }
@@ -296,32 +298,40 @@
         if (!def) return;
         for (const id of def.getObjectIds()) {
           const ch = table.findId(id);
-          if (ch) expand(ch.geometry(), next, parts, depth + 1);
+          if (!ch) continue;
+          const cg = ch.geometry();
+          try { expand(cg, next, parts, depth + 1); } finally { free(cg); free(ch); }
         }
+        free(def);
       } else collect(geo, xf, parts);
     };
     for (let i = 0; i < table.count; i++) {
       const ro = table.get(i);
       const attr = ro.attributes();
-      if (attr.isInstanceDefinitionObject) continue;
-      const lay = layerName(attr.layerIndex);
-      if (!lay.visible || attr.visible === false) { hidden++; continue; }
+      const an = { idef: attr.isInstanceDefinitionObject, layer: attr.layerIndex, visible: attr.visible, name: attr.name };
+      free(attr);
+      if (an.idef) { free(ro); continue; }
+      const lay = layerName(an.layer);
+      if (!lay.visible || an.visible === false) { hidden++; free(ro); continue; }
       const parts = [];
-      try { expand(ro.geometry(), null, parts, 0); } catch (e) { /* 다음 개체 */ }
+      const geo = ro.geometry();
+      try { expand(geo, null, parts, 0); } catch (e) { /* 다음 개체 */ }
       let len = 0;
       for (const p of parts) len += p.length;
       if (!len) {
         const hint = root.BimModel && root.BimModel.hintCat;
-        if (hint && (hint(lay.name) === 'site' || hint(attr.name) === 'site')) {
-          const line = curvePoints(ro.geometry());
-          if (line) objects.push({ name: attr.name || lay.name || 'site', layer: lay.name, cat: 'site', pos: new Float32Array(0), line });
+        if (hint && (hint(lay.name) === 'site' || hint(an.name) === 'site')) {
+          const line = curvePoints(geo);
+          if (line) objects.push({ name: an.name || lay.name || 'site', layer: lay.name, cat: 'site', pos: new Float32Array(0), line });
         }
+        free(geo); free(ro);
         continue;
       }
+      free(geo); free(ro);
       const pos = new Float32Array(len);
       let o = 0;
       for (const p of parts) { pos.set(p, o); o += p.length; }
-      objects.push({ name: attr.name || lay.name || 'object', layer: lay.name, cat: null, pos });
+      objects.push({ name: an.name || lay.name || 'object', layer: lay.name, cat: null, pos });
     }
     if (noMesh) warnings.push('메시가 저장되지 않은 개체 ' + noMesh + '개는 읽지 못했습니다. Rhino에서 음영(Shaded) 뷰로 한 번 본 뒤 저장하면 렌더 메시가 함께 저장됩니다.');
     if (hidden) warnings.push('숨긴 레이어의 개체 ' + hidden + '개는 제외했습니다.');
@@ -440,7 +450,21 @@
         throw new Error('Rhino 읽기 모듈을 불러오지 못했습니다. 네트워크 연결을 확인한 뒤 다시 올려 주세요.');
       }
       await tick(0.3, '3DM 형상 변환');
-      const r = read3dm(rhino, new Uint8Array(await file.arrayBuffer()));
+      const mb = Math.round((file.size || 0) / 1e6);
+      let bytes;
+      try { bytes = new Uint8Array(await file.arrayBuffer()); } catch (e) {
+        rhinoPromise = null;
+        throw new Error('파일을 열지 못했습니다(' + mb + ' MB). 파일이 클라우드에만 있는 상태(OneDrive·iCloud의 온라인 전용)이거나 옮겨졌을 수 있습니다. 컴퓨터에 내려받은 뒤 다시 넣어 주세요. [' + ((e && (e.name || e.message)) || '읽기 오류') + ']');
+      }
+      let r;
+      try { r = read3dm(rhino, bytes); } catch (e) {
+        rhinoPromise = null; // 멈춘 읽기 모듈은 다시 쓰지 않는다
+        const why = String((e && (e.message || e.name)) || e || '');
+        if (/3DM 파일을 열 수 없습니다/.test(why)) throw e;
+        if (/memory|alloc|abort|range|out of|grow/i.test(why) || mb >= 60) throw new Error('모델이 커서(' + mb + ' MB) 브라우저 메모리가 모자랐습니다. 다른 탭과 프로그램을 닫고 이 화면을 새로고침한 뒤 다시 넣어 보세요. 그래도 안 되면 Rhino에서 건물만 골라 내보내기(Export Selected)로 지형·등고선·가구·나무를 뺀 파일을 넣어 주세요. [' + why.slice(0, 120) + ']');
+        throw new Error('3DM 파일을 읽는 중 멈췄습니다. Rhino에서 다른 이름으로 다시 저장해 넣어 보세요. [' + why.slice(0, 120) + ']');
+      } finally { bytes = null; }
+      rhinoPromise = null; // 읽기 모듈이 잡은 메모리는 줄어들지 않으므로, 다 읽었으면 통째로 버린다
       model.objects = r.objects; model.warnings = r.warnings;
       model.unitScale = 1; scaleBy(model, r.scale); setUp(model, 'z');
     } else if (ext === 'rvt') {

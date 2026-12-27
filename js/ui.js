@@ -1358,8 +1358,9 @@
     msg.hidden = false; msg.textContent = '모델을 읽는 중…';
     $('loadError').innerHTML = '';
     try {
-      $('gateError').innerHTML = ''; gateProg('model', 0); gateSay(file.name + ' · 모델을 읽는 중…');
-      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; gateProg('model', p); gateSay(file.name + ' · ' + msg.textContent); });
+      const sizeTxt = file.size >= 1e6 ? ' (' + Math.round(file.size / 1e6) + ' MB)' : '';
+      $('gateError').innerHTML = ''; gateProg('model', 0); gateSay(file.name + sizeTxt + ' · 모델을 읽는 중…');
+      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; gateProg('model', p); gateSay(file.name + sizeTxt + ' · ' + msg.textContent); });
       msg.hidden = true;
       setModel(m);
       showTab('plan');
