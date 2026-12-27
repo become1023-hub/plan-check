@@ -29,8 +29,9 @@
     const Lu = nu * su, Lv = nv * sv, u0 = -Lu / 2, v0 = -Lv / 2, tS = spec.tS || 0.2, col = (spec.col || (s >= 12 ? 0.9 : 0.7)) / 2, bd = spec.bd || Math.max(0.5, Math.min(2.4, s / (s >= 15 ? 14 : 12))), bw = s >= 12 ? 0.3 : 0.25, wt = spec.wallT || 0.3, matT = spec.matT || (nb > 0 ? 1.4 : 1.0), bwT = spec.bwT || 0.4;
     const U = (i) => u0 + i * su, V = (j) => v0 + j * sv;
     // 계단실: 맨 위층까지 이어지는 칸 가운데 줄에, 건물의 양 끝(둘) 또는 한쪽 끝(하나)
-    const bTop = P[N - 1], jc = Math.floor((bTop - 1) / 2), cu = Math.max(2.6, Math.min(7.2, su - 1.2)), cv = Math.max(2.6, Math.min(7.2, sv - 1.2)), nc = Math.max(1, Math.min(spec.cores || 1, nu >= 2 ? 2 : 1));
-    const coreAt = []; for (let c = 0; c < nc; c++) { const ua = c === 0 ? U(0) + 0.6 : U(nu) - 0.6 - cu, va = V(jc) + (sv - cv) / 2; coreAt.push([ua, va]); }
+    const bTop = P[N - 1], jc = Math.floor((bTop - 1) / 2), cu = Math.max(2.6, Math.min(7.2, su - 1.2)), cv = Math.max(2.6, Math.min(7.2, sv - 1.2)), alongV = bTop * sv > nu * su, room2 = (alongV ? bTop * sv : nu * su) >= 2 * (alongV ? cv : cu) + 3.2, nc = Math.max(1, Math.min(spec.cores || 1, room2 ? 2 : 1));
+    // 평면이 긴 쪽의 양 끝에 둔다(가장 먼 곳에서 계단까지의 거리를 줄이려고)
+    const coreAt = []; for (let c = 0; c < nc; c++) { if (alongV) { const ic = Math.floor((nu - 1) / 2); coreAt.push([U(ic) + (su - cu) / 2, c === 0 ? V(0) + 0.6 : V(bTop) - 0.6 - cv]); } else coreAt.push([c === 0 ? U(0) + 0.6 : U(nu) - 0.6 - cu, V(jc) + (sv - cv) / 2]); }
     const core = (y0, y1) => { for (const [ua, va] of coreAt) { add('wall', '코어 벽', ua, ua + cu, y0, y1, va, va + wt); add('wall', '코어 벽', ua, ua + cu, y0, y1, va + cv - wt, va + cv); add('wall', '코어 벽', ua, ua + wt, y0, y1, va + wt, va + cv - wt); add('wall', '코어 벽', ua + cu - wt, ua + cu, y0, y1, va + wt, va + cv - wt); add('stair', '계단', ua + wt + 0.2, ua + Math.min(cu - wt - 0.2, wt + 2.9), y0, y1, va + wt + 0.2, va + cv - wt - 0.2); } };
     const sysD = D.SYSTEMS.find((x) => x.id === spec.sys) || {}, bearing = !!sysD.bearing, noBeam = !sysD.beam, bt = spec.bearT || 0.2;
     const frame = (y0, yt, b, ext) => { // 기둥과 보: 층 바닥 y0에서 윗면 yt까지, v 방향 b칸. 벽식·모듈러는 u 방향 줄마다 내력벽
@@ -154,6 +155,7 @@
           if (Lu >= Lv) { Lu = Math.max(mu, lim2 / (Lv + X) - X); if ((Lu + X) * (Lv + X) > lim2 + 1e-6) Lv = Math.max(mv, lim2 / (Lu + X) - X); }
           else { Lv = Math.max(mv, lim2 / (Lu + X) - X); if ((Lu + X) * (Lv + X) > lim2 + 1e-6) Lu = Math.max(mu, lim2 / (Lv + X) - X); }
           if ((Lu + X) * (Lv + X) > lim2 + 1e-6) continue; }
+        if (Lu > 6 * Lv + 1e-6) Lu = 6 * Lv; if (Lv > 6 * Lu + 1e-6) Lv = 6 * Lu; if (Lu < mu - 1e-6 || Lv < mv - 1e-6) continue;
         const su = Math.floor(Lu / a * 20 + 1e-9) / 20, sv = Math.floor(Lv / b * 20 + 1e-9) / 20, ar = (a * su + X) * (b * sv + X), off = Math.abs(su - s0) + Math.abs(sv - s0);
         if (!best || ar > best.ar + 1 || (Math.abs(ar - best.ar) <= 1 && off < best.off - 1e-6)) best = { a, b, su, sv, ar, off };
       }
@@ -211,7 +213,7 @@
         if (!extra.matT && ev.r.d && ev.r.d.matT > (spec.nb > 0 ? 1.4 : 1.0) + 0.01) { extra.matT = Math.min(3, Math.ceil(ev.r.d.matT * 10) / 10); grew = true; }
         if (!bad.length && Math.abs(ln2 - landNeed) < 1 && needSt <= spec.cores && !grew) break;
         landNeed = ln2;
-        if (needSt > spec.cores && c.a >= 2) { c = Object.assign({}, c, { _cores: 2 }); }
+        if (needSt > spec.cores) { c = Object.assign({}, c, { _cores: needSt }); }
         if (bad.indexOf('sun') >= 0 || bad.indexOf('hcap') >= 0 || bad.indexOf('floors') >= 0 || bad.indexOf('far') >= 0) { const pl = (c.plates || new Array(c.N).fill(c.b)).slice(0, -1); if (!pl.length) break; c = Object.assign({}, c, { N: pl.length, plates: pl }); }
         else if (bad.indexOf('bcr') >= 0 || bad.indexOf('inside') >= 0 || bad.indexOf('setback') >= 0 || bad.indexOf('bline') >= 0) { const mg = ev.r.site.geo.E ? Math.min.apply(null, ev.r.site.geo.E.map((e) => (isFinite(e.margin) ? e.margin : 0))) : 0, def = Math.max(0.5, Math.min(6, -mg + 0.3)) * 2; if (c.sv - def / c.b >= sLo - 1e-6 || c.su - def / c.a >= sLo - 1e-6) { const ku = c.su - def / c.a >= sLo - 1e-6 ? def / c.a : 0, kv = c.sv - def / c.b >= sLo - 1e-6 ? def / c.b : 0; const su2 = Math.floor((c.su - ku) * 20) / 20, sv2 = Math.floor((c.sv - kv) * 20) / 20; c = Object.assign({}, c, { su: su2, sv: sv2, uA: c.uA + (c.su - su2) * c.a / 2, vA: c.vA + (sunOn ? 0 : (c.sv - sv2) * c.b / 2), fp: (c.a * su2 + 0.3) * (c.b * sv2 + 0.3) }); } else if (c.b > 1) { const pl = (c.plates || new Array(c.N).fill(c.b)).map((b) => Math.min(b, c.b - 1)); c = Object.assign({}, c, { b: c.b - 1, plates: pl, fp: c.a * c.su * (c.b - 1) * c.sv }); } else if (c.a > 1) c = Object.assign({}, c, { a: c.a - 1, uA: c.uA + c.su / 2, fp: (c.a - 1) * c.su * c.b * c.sv }); else break; if (typeof process !== 'undefined' && process.env && process.env.GEN_DEBUG) console.log('  shrink', bad.join(','), c.a + 'x' + c.b, R1(c.su), R1(c.sv)); }
       }
