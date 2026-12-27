@@ -48,7 +48,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
     </dl>
     <div class="tb-actions">
       <button type="button" class="btn btn-primary" id="btnOpen">모델 파일 열기</button>
-      <input type="file" id="fileInput" hidden accept=".3dm,.skp,.ifc,.rvt,.dwg">
+      <input type="file" id="fileInput" hidden multiple accept=".3dm,.skp,.ifc,.rvt,.dwg,.pdf">
     </div>
   </header>
 
@@ -59,6 +59,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
         <div class="vp-drop" id="vpDrop" hidden>여기에 놓으면 모델을 읽습니다</div>
         <ul class="vp-legend" id="vpLegend"></ul>
         <div class="vp-pick" id="vpPick" hidden></div>
+        <div class="vp-sim" id="simBar" hidden><div class="vp-phases" id="simPhases" role="group" aria-label="공정 단계"></div><p class="vp-note" id="simNote" aria-live="polite"></p></div>
         <button type="button" class="btn btn-ghost vp-fit" id="btnFit">전체 보기</button>
       </div>
       <div class="tl">
@@ -93,6 +94,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
           </div>
         </div>
         <div id="loadError"></div>
+        <div id="dwgBox"></div>
         <details class="fold">
           <summary>프로그램별로 어떤 파일을 올리나요</summary>
           <table class="tbl tbl-guide">
@@ -311,9 +313,12 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <script src="js/ifc.js"></script>
 <script src="js/dwg.js"></script>
 <script src="js/loaders.js"></script>
+<script src="js/sim.js"></script>
 <script src="js/viewer.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/sitemap.js"></script>
+<script src="js/pdfplan.js"></script>
 <script src="js/ui.js"></script>
+<dialog id="dwgView" class="dwg-view" aria-label="도면 크게 보기"><form method="dialog"><button class="btn btn-ghost dwg-close" aria-label="닫기">닫기</button></form><p id="dwgViewCap"></p><img id="dwgViewImg" alt=""></dialog>
 </body>
 </html>

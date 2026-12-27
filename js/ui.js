@@ -13,6 +13,8 @@
   let S = Object.assign({}, A.DEFAULTS, { catMap: {}, objMap: {}, ov: {} });
   let model = null, facts = null, res = null;
   let tab = 'plan', time = null, playing = false, playRaf = 0, hadSaved = false, hadLaw = false;
+  let phaseKey = null; // 3D에서 골라 보고 있는 공정 단계
+  let dwg = null; // 읽은 도면(PDF): { pages, sum, on(층 나누기에 쓰기), off(도면 ±0의 모델 높이, 비우면 자동), useOn, prevUse, ai }
 
   const STATUS = { ok: '가능', warn: '보완 필요', bad: '재검토 필요', info: '참고' };
   const LSTATUS = { ok: '적합', warn: '확인 필요', bad: '위반 가능', info: '안내' };
@@ -137,6 +139,8 @@
     time = null;
     stopPlay();
     $('loadError').innerHTML = '';
+    if (dwg) dwg.prevUse = null;
+    dwgToModel();
     renderModelStatic();
     recompute('view', false);
   }
@@ -159,7 +163,9 @@
     if (V.ok()) { V.setSite(res.site.geo, facts); V.showSite(tab === 'site'); }
     // 띄울 거리 입력란: 조례 별표에서 읽은 값이 있으면 그 값을 흐린 글씨로 보여 준다(비워 두면 그 값으로 비교)
     { const so = res.site.geo && res.site.geo.so, a = $('l-sbRoad'), b = $('l-sbLot'); if (a) a.placeholder = so && so.road != null ? '조례 ' + so.road : '법령 하한'; if (b) b.placeholder = so && so.lot != null ? '조례 ' + so.lot : '법령 하한'; }
-    if (V.ok()) V.setTime(time, res.sc, facts);
+    if (V.ok()) V.setTime(time, res.sc, facts, res);
+    renderPhases();
+    renderDwg();
     updateTimeline();
   }
 
@@ -170,7 +176,7 @@
     $('tbUse').textContent = use.name + (use.asm ? ' (가정값)' : '');
     const an = $('useAsm'); if (an) { an.hidden = !use.asm; an.textContent = use.asm ? '가정 — 이 용도는 공개된 기준 자료가 거의 없어 층고·스팬·단가·하중·공기를 근거 자료 없이 정했습니다. ' + use.asm + ' 결과는 방향을 보는 용도로만 쓰세요.' : ''; }
     $('tbSys').textContent = sys.short;
-    $('tbSize').textContent = (facts.nBelow ? 'B' + facts.nBelow + ' / ' : '') + facts.nAbove + 'F · ' + f1(facts.H) + ' m';
+    { const pk = facts.pent && facts.nAbove - facts.pent.floors >= 1 ? facts.pent.floors : 0; $('tbSize').textContent = (facts.nBelow ? 'B' + facts.nBelow + ' / ' : '') + (facts.nAbove - pk) + 'F' + (pk ? ' + 옥탑' : '') + ' · ' + f1(facts.H - (pk ? Math.min(12, facts.pent.h) : 0)) + ' m'; }
     $('tbGfa').textContent = int(facts.gfaA + facts.gfaB) + ' ㎡';
     $('tbFile').innerHTML = model.sample ? '<span class="tag">예시</span> 가상의 계획안' : esc(model.format) + ' · ' + int(model.objects.length) + '개 요소';
   }
@@ -200,6 +206,8 @@
         '</form>' + (model.ext === '3dm' || model.unitKnown ? '' : '<p class="hint" style="margin-top:6px">이 형식은 단위 정보가 없어 크기로 추정했습니다. 건물 크기가 이상하면 단위를 바꾸세요.</p>') + '</div>';
     } else ub.innerHTML = '';
     const notes = (model.warnings || []).slice();
+    if (model.far) notes.push('건물에서 멀리 떨어진 요소 ' + model.far + '개는 옆에 빼 둔 부품으로 보고 제외했습니다. 요소 분류에서 되돌릴 수 있습니다.');
+    if (model._siteNote) notes.push(model._siteNote);
     if (model.split) notes.push('그룹이 없는 한 덩어리 모델이라 서로 떨어진 조각 ' + int(model.split) + '개로 나눠 읽었습니다.');
     if (model.shifted) notes.push('좌표가 원점에서 멀어 건물을 원점 근처로 옮겨 읽었습니다.');
     $('modelNote').innerHTML = notes.length ? '<div class="note"><ul>' + notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul></div>' : '';
@@ -543,7 +551,8 @@
       };
       return '<section class="mth"><div class="mth-head"><span class="mth-phase">' + esc(st.phase) + '</span><h5>' + esc(st.name) + '</h5><span class="mth-ask">' + esc(st.ask) + '</span></div>' +
         '<div class="mth-pick"><label class="sr" for="m-' + st.id + '">' + esc(st.name) + ' 공법</label><select id="m-' + st.id + '" data-mstage="' + st.id + '">' + it.opts.map(opt).join('') + '</select>' +
-        (it.auto ? '<span class="pill is-ok">권장 공법</span>' : '<span class="pill is-warn">권장과 다름</span>') + '</div>' +
+        (it.auto ? '<span class="pill is-ok">권장 공법</span>' : '<span class="pill is-warn">권장과 다름</span>') +
+        (SIM && SIM.stageWindow(res.sc, st.id) && facts.mode !== 'mass' ? '<button type="button" class="btn btn-ghost mth-play" data-mplay="' + st.id + '">▶ 3D로 보기</button>' : '') + '</div>' +
         '<p class="mth-why"><b>권장: ' + esc(recO.n) + '</b> ' + esc(it.rec.why) + '</p>' +
         (it.bad ? '<p class="mth-bad"><b>고른 공법의 문제</b> ' + esc(it.bad) + '</p>' : '') +
         (it.note ? '<p class="mth-note">' + esc(it.note) + '</p>' : '') +
@@ -831,16 +840,81 @@
       else { const x0 = +svg.dataset.x0, x1 = +svg.dataset.x1; const x = x0 + (x1 - x0) * t / sc.total; now.setAttribute('x1', x); now.setAttribute('x2', x); now.setAttribute('visibility', 'visible'); }
     }
     $('tlPlay').textContent = playing ? '❚❚ 멈춤' : '▶ 공정 재생';
+    markPhases();
   }
   function setTime(t) {
     time = t;
-    if (V.ok() && res) V.setTime(time, res.sc, facts);
+    if (V.ok() && res) V.setTime(time, res.sc, facts, res);
     updateTimeline();
   }
   function stopPlay() { playing = false; cancelAnimationFrame(playRaf); }
+
+  // ───────── 공정 단계를 고르면 그 단계가 3D로 재생된다 ─────────
+  const SIM = window.BimSim;
+  // 단계마다 화면에 함께 적을 공법
+  const PH_STAGES = { prep: ['geo', 'survey'], wall: ['wall'], earth: ['support'], found: ['found'], frame: ['form', 'crane', 'winter'], env: ['env'], fin: ['fin'] };
+  function phaseList() { return res && SIM ? SIM.phases(res.sc) : []; }
+  function renderPhases() {
+    const bar = $('simBar'), box = $('simPhases');
+    if (!bar) return;
+    const list = phaseList();
+    bar.hidden = !list.length || !V.ok() || (facts && facts.mode === 'mass');
+    if (bar.hidden) return;
+    if (phaseKey && !list.some((p) => p.key === phaseKey)) phaseKey = null;
+    box.innerHTML = list.map((p, i) => '<button type="button" data-phase="' + p.key + '"><i>' + String(i + 1).padStart(2, '0') + '</i>' + esc(p.name) + '</button>').join('') +
+      '<button type="button" data-phase="" class="is-all">완성</button>';
+    markPhases();
+  }
+  function markPhases() {
+    const box = $('simPhases');
+    if (!box || !res) return;
+    const list = phaseList(), t = time == null ? Infinity : time;
+    box.querySelectorAll('button').forEach((b) => {
+      const k = b.getAttribute('data-phase'), p = list.find((x) => x.key === k);
+      b.setAttribute('aria-pressed', String(k ? phaseKey === k : time == null));
+      b.classList.toggle('is-done', !!p && t >= p.end - 0.5);
+      b.classList.toggle('is-on', !!p && t >= p.start && t < p.end - 0.5);
+    });
+    const p = phaseKey && list.find((x) => x.key === phaseKey), note = $('simNote');
+    if (!p) { note.textContent = time == null ? '단계를 누르면 그 공정이 재생됩니다' : ''; return; }
+    const plan = res.d.plan || {}, ms = (PH_STAGES[p.key] || []).map((id) => plan[id] && plan[id].opt ? plan[id].opt.n : '').filter(Boolean);
+    note.textContent = p.name + ' · ' + C.dateAt(res.sc, p.start) + ' → ' + C.dateAt(res.sc, Math.max(p.start, p.end - 1)) + ' · ' + Math.round(p.end - p.start) + '일' + (ms.length ? ' · ' + ms.join(' · ') : '');
+  }
+  // a일부터 b일까지를 천천히 재생하고 b에서 멈춘다. 장비는 멈춘 뒤에도 계속 움직인다
+  function playRange(a, b, key, view) {
+    if (!res) return;
+    stopPlay();
+    phaseKey = key || null;
+    if (V.ok() && view) V.focusPhase(view);
+    playing = true;
+    const dur = Math.max(7000, Math.min(14000, 6000 + (b - a) * 25));
+    let t0 = null;
+    const step = (ts) => {
+      if (!playing) return;
+      if (t0 == null) t0 = ts;
+      const k = Math.min(1, (ts - t0) / dur);
+      if (k >= 1) { playing = false; setTime(Math.max(a, b - 0.6)); return; }
+      setTime(a + (b - a) * k);
+      playRaf = requestAnimationFrame(step);
+    };
+    setTime(a);
+    playRaf = requestAnimationFrame(step);
+  }
+  function playPhase(key) {
+    const p = phaseList().find((x) => x.key === key);
+    if (!p) { stopPlay(); phaseKey = null; setTime(null); if (V.ok()) V.fit(); return; }
+    if (phaseKey === key && playing) { stopPlay(); updateTimeline(); return; }
+    playRange(p.start, p.end, p.key, p.view);
+  }
+  function playStage(stageId) {
+    const w = res && SIM ? SIM.stageWindow(res.sc, stageId) : null;
+    if (w) playRange(w.start, w.end, w.key, w.view);
+  }
+
   function play() {
     if (!res) return;
     if (playing) { stopPlay(); updateTimeline(); return; }
+    phaseKey = null;
     playing = true;
     const total = res.sc.total, dur = 16000;
     let t0 = null;
@@ -879,13 +953,130 @@
     }
   }
 
+  // 여러 파일을 한꺼번에 받으면 PDF는 도면으로, 나머지 첫 파일은 모델로 읽는다
+  async function openFiles(list) {
+    const files = Array.from(list || []);
+    const pdfs = files.filter((f) => /\.pdf$/i.test(f.name)), mdl = files.find((f) => !/\.pdf$/i.test(f.name));
+    if (mdl) await openFile(mdl);
+    if (pdfs.length) await openPdfs(pdfs);
+  }
+
+  // ───────── 도면(PDF) ─────────
+  const PDF = window.BimPdf;
+  // 읽은 도면을 모델에 붙인다: 층 레벨은 모델 계산(층 나누기)에, 용도는 검토 조건에
+  function dwgToModel() {
+    if (!model) return;
+    const ok = dwg && dwg.on && dwg.sum.dwg.levels.length >= 2;
+    model.dwg = ok ? Object.assign({}, dwg.sum.dwg, { off: dwg.off }) : null;
+    if (dwg && dwg.useOn && dwg.sum.use && !model.sample && S.use !== dwg.sum.use && D.USES.some((u) => u.id === dwg.sum.use)) { dwg.prevUse = S.use; S.use = dwg.sum.use; syncForms(); save(); }
+  }
+  async function openPdfs(files) {
+    const msg = $('vpMsg');
+    if (!PDF) return;
+    msg.hidden = false; msg.textContent = '도면을 읽는 중…';
+    try {
+      const r = await PDF.read(files, (p, name) => { msg.textContent = '도면을 읽는 중 · ' + name + ' · ' + Math.round(p * 100) + '%'; });
+      const old = dwg && dwg.pages ? dwg.pages.filter((p) => !files.some((f) => f.name === p.file)) : [];
+      const pages = old.concat(r.pages);
+      dwg = { pages, sum: PDF.combine(pages), on: true, off: null, useOn: true, prevUse: null, ai: null, err: '' };
+      msg.hidden = true;
+      dwgToModel();
+      showTab('plan');
+      recompute('view', true);
+      const el = $('dwgBox'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      msg.hidden = true;
+      $('loadError').innerHTML = '<div class="alert"><b>도면 PDF를 읽지 못했습니다.</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
+    }
+  }
+  const zs = (z) => (z == null ? '—' : (z > 0 ? '+' : z < 0 ? '−' : '±') + Math.abs(z).toFixed(2));
+  function renderDwg() {
+    const box = $('dwgBox');
+    if (!box) return;
+    if (!dwg) { box.innerHTML = ''; return; }
+    const sm = dwg.sum, lv = facts && facts.lv ? facts.lv.dwg : null, applied = !!(facts && facts.lv && facts.lv.src === 'dwg');
+    const rowOf = (name) => (lv && lv.rows ? lv.rows.find((r) => r.name === name) : null);
+    const chips = [['층', sm.floors.length + '개'], ['실', sm.rooms + '개'], sm.grid ? ['기준선', sm.grid.module + ' m' + (sm.grid.nx ? ' · ' + sm.grid.nx + '×' + sm.grid.ny : '')] : null, sm.scale ? ['축척', '1:' + sm.scale] : null, sm.lift ? ['승강기', sm.lift + '대'] : null, sm.stair ? ['계단 표기', '있음'] : null, sm.shafts.length ? ['설비 샤프트', sm.shafts.join('·')] : null].filter(Boolean);
+    const thumbs = dwg.pages.map((p, i) => '<button type="button" class="dwg-th" data-dwg-img="' + i + '" title="' + esc(p.file) + '">' + (p.img ? '<img src="' + p.img + '" alt="' + esc((p.floor ? p.floor.name : '') + ' 평면도') + '">' : '<span class="dwg-noimg">미리보기 없음</span>') + '<b>' + esc(p.floor ? p.floor.name : '층 모름') + '</b></button>').join('');
+    const rows = sm.floors.map((p) => {
+      const r = rowOf(p.floor.name), fl = facts && applied ? facts.floors.find((x) => x.name === p.floor.name) : null, ai = dwg.ai && dwg.ai.floors ? dwg.ai.floors[p.floor.key] : null;
+      const kinds = {}; p.rooms.forEach((q) => { kinds[q.kind] = (kinds[q.kind] || 0) + 1; });
+      return '<tr><th scope="row">' + esc(p.floor.name) + '</th><td class="num">' + zs(p.z) + '</td><td class="num">' + (r ? (r.y - facts.gl >= 0 ? '+' : '−') + Math.abs(r.y - facts.gl).toFixed(2) + (r.snapped ? '' : ' <span class="tag">판 없음</span>') : '—') + '</td><td class="num">' + (fl ? fl.h.toFixed(2) : '—') + '</td>' +
+        '<td>' + p.rooms.map((q) => '<span class="dwg-room k-' + q.kind + '" title="' + esc(PDF.KIND_NAME[q.kind] || '') + '">' + esc(q.name) + (ai && ai.area && ai.area[q.no] ? ' <i>약 ' + Math.round(ai.area[q.no]) + '㎡</i>' : '') + '</span>').join('') + '</td></tr>';
+    }).join('');
+    const useName = (id) => { const u = D.USES.find((x) => x.id === id); return u ? u.name : id; };
+    let apply = '';
+    if (model && model.sample) apply = '<p class="cap">지금은 예시 계획안이 열려 있어 적용하지 않았습니다. 이 도면의 모델 파일을 올리면 층과 용도에 적용합니다.</p>';
+    else {
+      const st = !dwg.on ? '쓰지 않음' : applied ? '적용됨 · 도면 레벨 ' + lv.total + '개 중 ' + lv.hit + '개가 모델 슬래브와 일치' : lv && lv.failed ? '모델의 슬래브 높이와 맞지 않아 쓰지 않았습니다' : sm.dwg.levels.length < 2 ? '층 레벨을 2개 이상 읽지 못했습니다' : '모델이 층을 나눌 수 없는 형태입니다';
+      apply = '<div class="dwg-apply"><label class="chk"><input type="checkbox" data-dwg="on"' + (dwg.on ? ' checked' : '') + '> 층 나누기에 도면 레벨 쓰기</label><span class="cap">' + esc(st) + '</span>' +
+        '<label class="dwg-off">도면 ±0의 모델 높이 <input type="number" step="0.01" data-dwg="off" value="' + (dwg.off != null ? dwg.off : '') + '" placeholder="' + (lv && isFinite(lv.off) ? lv.off.toFixed(2) + ' (자동)' : '자동') + '"> m</label></div>' +
+        (sm.use ? '<div class="dwg-apply"><label class="chk"><input type="checkbox" data-dwg="use"' + (dwg.useOn ? ' checked' : '') + '> 용도에 적용: ' + esc(useName(sm.use)) + '</label><span class="cap">실 이름 ' + sm.rooms + '개 가운데 ' + sm.useN + '개가 이 용도에 해당' + (dwg.prevUse ? ' · 이전 ' + esc(useName(dwg.prevUse)) : '') + '</span></div>' : '');
+    }
+    const ai = dwg.ai, canAi = !!(window.claude && window.claude.use);
+    box.innerHTML = '<section class="card dwg"><div class="dwg-h"><h4>도면에서 읽은 것</h4><span class="cap">' + dwg.pages.length + '장' + (sm.unread ? ' · 층을 모르는 장 ' + sm.unread : '') + '</span><button type="button" class="btn btn-ghost" data-dwg-act="clear">도면 지우기</button></div>' +
+      '<ul class="dwg-chips">' + chips.map((c) => '<li><span>' + esc(c[0]) + '</span><b>' + esc(c[1]) + '</b></li>').join('') + '</ul>' +
+      '<div class="dwg-ths">' + thumbs + '</div>' +
+      (rows ? '<div style="overflow:auto"><table class="tbl dwg-tbl"><thead><tr><th>층</th><th class="num">도면 레벨</th><th class="num">모델에서</th><th class="num">층 높이</th><th>실</th></tr></thead><tbody>' + rows + '</tbody></table></div>' : '<p class="cap">층 이름이 적힌 평면도를 찾지 못했습니다. 제목(예: 2층 평면도, 2nd Floor Plan)이나 파일 이름에 층이 있어야 합니다.</p>') +
+      apply +
+      (sm.mep.length ? '<p class="cap"><b>기계·전기 실</b> ' + esc(sm.mep.join(', ')) + '</p>' : '') +
+      (canAi ? '<div class="dwg-ai"><button type="button" class="btn" data-dwg-act="ai"' + (dwg.aiBusy ? ' disabled' : '') + '>' + (dwg.aiBusy ? 'Claude가 읽는 중…' : ai ? 'Claude에게 다시 읽히기' : 'Claude에게 도면 읽히기') + '</button><span class="cap">도면 그림을 Claude에게 보내 실 면적과 용도를 어림합니다. 어림값이며 계산에는 쓰지 않습니다.</span></div>' : '') +
+      (ai ? '<div class="dwg-airesult"><b>Claude가 본 것</b>' + (ai.use ? '<p>' + esc(ai.use) + '</p>' : '') + (ai.remarks && ai.remarks.length ? '<ul>' + ai.remarks.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') + '</div>' : '') +
+      (dwg.err ? '<p class="mth-bad">' + esc(dwg.err) + '</p>' : '') +
+      '<details class="fold"><summary>어떻게 읽나요</summary><p class="cap">PDF 안의 글자와 그 위치만 읽습니다. 제목에서 층을, +5100 같은 표기에서 레벨을, X0·X1… 기호와 사이 치수에서 기준선 간격과 축척을, "1. 전시실" 같은 줄에서 실 이름을 찾습니다. 선으로 그린 벽·기둥은 해석하지 않고, 스캔한 그림 PDF는 읽지 못합니다. 층의 대표 레벨은 그 장에 가장 자주 적힌 값입니다. 도면 ±0과 모델 높이의 차이는 레벨 표기들이 모델의 슬래브 높이와 가장 많이 겹치는 값으로 맞추며, 위 칸에 직접 넣을 수 있습니다. 옥상 레벨 위로 올라온 부분은 지붕이 덮인 면적이 건축면적의 1/8 이하이면 옥탑으로 봅니다.</p></details></section>';
+  }
+  // Claude에게 도면 그림을 보내 실 면적·용도를 어림하게 한다(Claude 화면에서만 됨). 답은 글자로만 쓴다
+  async function askClaudeDwg() {
+    if (!dwg || dwg.aiBusy || !(window.claude && window.claude.use)) return;
+    dwg.aiBusy = true; dwg.err = ''; renderDwg();
+    try {
+      const sample = await window.claude.use('sample');
+      if (!sample) throw new Error('이 화면에서는 Claude를 부를 수 없습니다.');
+      const lim = sample.limits ? await sample.limits() : null;
+      const pgs = dwg.sum.floors.filter((p) => p.blob).slice(0, 6);
+      const images = lim && lim.images ? pgs.map((p) => p.blob) : [];
+      const desc = pgs.map((p, i) => (images.length ? '그림 ' + (i + 1) + ': ' : '') + p.floor.key + ' (' + p.file + '), 레벨 표기 ' + p.levels.map((q) => q.z).join(', ') + ' m, 실 목록 ' + p.rooms.map((q) => q.no + '. ' + q.name).join(' / ')).join('\n');
+      const g = dwg.sum.grid;
+      const prompt = '건축 평면도 ' + pgs.length + '장을 읽어 주세요.' + (images.length ? ' 그림은 아래 순서대로 붙였습니다.' : ' 그림은 보낼 수 없어 글자만 드립니다.') + '\n' + desc + '\n' +
+        (g ? '기준선 한 칸은 ' + g.module + ' m' + (dwg.sum.scale ? ', 축척은 1:' + dwg.sum.scale : '') + '입니다. 실 면적은 기준선 칸 수로 어림하세요.\n' : '') +
+        '아래 JSON만 답하세요. 모르는 값은 null.\n{"use":"건물 용도를 한 문장으로","floors":[{"floor":"B1|1F|2F|…|RF","rooms":[{"no":1,"area_m2":120}]}],"remarks":["시공·구조·법규에서 눈여겨볼 점을 짧게, 최대 5개"]}';
+      const v = await sample.json(prompt, images.length ? { images } : {});
+      const ai = { use: '', remarks: [], floors: {} };
+      if (v && typeof v === 'object') {
+        if (typeof v.use === 'string') ai.use = v.use.slice(0, 200);
+        if (Array.isArray(v.remarks)) ai.remarks = v.remarks.filter((x) => typeof x === 'string').slice(0, 5).map((x) => x.slice(0, 240));
+        if (Array.isArray(v.floors)) for (const fl of v.floors) { if (!fl || typeof fl.floor !== 'string' || !Array.isArray(fl.rooms)) continue; const area = {}; for (const r of fl.rooms) { if (r && isFinite(r.no) && isFinite(r.area_m2) && r.area_m2 > 0 && r.area_m2 < 1e5) area[+r.no] = +r.area_m2; } ai.floors[fl.floor.trim().toUpperCase()] = { area }; }
+      }
+      dwg.ai = ai;
+    } catch (e) {
+      dwg.err = 'Claude가 읽지 못했습니다: ' + ((e && e.message) || '알 수 없는 오류');
+    }
+    dwg.aiBusy = false; renderDwg();
+  }
+
   // ───────── 이벤트 ─────────
   function debounce(fn, ms) { let h; return function () { clearTimeout(h); h = setTimeout(fn, ms); }; }
   function bind() {
     const pick = () => $('fileInput').click();
     $('btnOpen').addEventListener('click', pick);
     $('btnOpen2').addEventListener('click', pick);
-    $('fileInput').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; openFile(f); });
+    $('fileInput').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs); });
+    $('dwgBox').addEventListener('change', (e) => {
+      const k = e.target.getAttribute && e.target.getAttribute('data-dwg');
+      if (!k || !dwg) return;
+      if (k === 'on') dwg.on = e.target.checked;
+      else if (k === 'off') dwg.off = e.target.value === '' || !isFinite(+e.target.value) ? null : +e.target.value;
+      else if (k === 'use') { dwg.useOn = e.target.checked; if (!dwg.useOn && dwg.prevUse && model && !model.sample) { S.use = dwg.prevUse; dwg.prevUse = null; syncForms(); save(); } }
+      dwgToModel(); recompute('view', true);
+    });
+    $('dwgBox').addEventListener('click', (e) => {
+      const t = e.target.closest && e.target.closest('[data-dwg-img],[data-dwg-act]');
+      if (!t || !dwg) return;
+      if (t.hasAttribute('data-dwg-img')) { const p = dwg.pages[+t.getAttribute('data-dwg-img')], dl = $('dwgView'); if (p && p.img && dl && dl.showModal) { $('dwgViewImg').src = p.img; $('dwgViewCap').textContent = (p.floor ? p.floor.name + ' · ' : '') + p.file; dl.showModal(); } return; }
+      const act = t.getAttribute('data-dwg-act');
+      if (act === 'clear') { if (dwg.prevUse && model && !model.sample) { S.use = dwg.prevUse; syncForms(); save(); } dwg = null; dwgToModel(); recompute('view', true); }
+      else if (act === 'ai') askClaudeDwg();
+    });
     $('btnSample').addEventListener('click', () => setModel(M.sampleModel(), { applyDefaults: true }));
     $('btnFit').addEventListener('click', () => V.fit());
     // 끌어다 놓기
@@ -894,7 +1085,7 @@
     window.addEventListener('dragenter', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') >= 0) { depth++; drop.hidden = false; e.preventDefault(); } });
     window.addEventListener('dragover', (e) => { if (!drop.hidden) e.preventDefault(); });
     window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
-    window.addEventListener('drop', (e) => { depth = 0; drop.hidden = true; if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); openFile(e.dataTransfer.files[0]); } });
+    window.addEventListener('drop', (e) => { depth = 0; drop.hidden = true; if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) { e.preventDefault(); openFiles(e.dataTransfer.files); } });
 
     $('condForm').addEventListener('submit', (e) => e.preventDefault());
     $('rateForm').addEventListener('submit', (e) => e.preventDefault());
@@ -913,6 +1104,15 @@
       S.methods[st] = it && e.target.value === it.rec.id ? 'auto' : e.target.value;
       save(); recompute('none');
       const el = $('m-' + st); if (el) el.focus();
+      playStage(st); // 고른 공법으로 그 단계를 바로 재생
+    });
+    $('tab-build').addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('[data-mplay]');
+      if (b) playStage(b.getAttribute('data-mplay'));
+    });
+    $('simPhases').addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('[data-phase]');
+      if (b) playPhase(b.getAttribute('data-phase'));
     });
     $('tab-build').addEventListener('click', (e) => { if (e.target.id === 'mReset') { S.methods = {}; save(); recompute('none'); } });
     const onLaw = debounce(() => {
@@ -1031,7 +1231,7 @@
     $('verdicts').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) { showTab(b.dataset.go); $('tabs').scrollIntoView({ block: 'nearest' }); } });
     window.addEventListener('hashchange', () => showTab(location.hash.replace('#', ''), true));
     $('tlPlay').addEventListener('click', play);
-    $('tlRange').addEventListener('input', (e) => { stopPlay(); const v = +e.target.value; setTime(res && v >= Math.round(res.sc.total) ? null : v); });
+    $('tlRange').addEventListener('input', (e) => { stopPlay(); phaseKey = null; const v = +e.target.value; setTime(res && v >= Math.round(res.sc.total) ? null : v); });
     // 도움말 풍선
     const tip = $('tip');
     document.addEventListener('pointermove', (e) => {

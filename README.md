@@ -10,7 +10,7 @@
 ## 파일
 
 - `index.html`, `css/app.css` — 화면
-- `js/` — 모델 읽기(`ifc.js`, `dwg.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`, 공법 선택지 `methods.js`, 지역별 기상·공휴일 `wxdata.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
+- `js/` — 모델 읽기(`ifc.js`, `dwg.js`, `loaders.js`, `model.js`), 계산(`mech.js`, `analysis.js`, `law.js`, `lawx.js`, `site.js`, 공법 선택지 `methods.js`, 지역별 기상·공휴일 `wxdata.js`), 도면 PDF 읽기(`pdfplan.js`), 공정 시뮬레이션(`sim.js`), 화면(`ui.js`, `charts.js`, `viewer.js`, `sitemap.js`), 기준 자료(`data.js`, `lawdata.js`, `orddata.js`), 설정(`config.js`)
 
 빌드 과정이 없습니다. 파일을 고쳐 올리면 그대로 반영됩니다.
 
@@ -44,6 +44,7 @@
 | 무엇을 | 이름 | 라이선스 | 어떻게 |
 |---|---|---|---|
 | Rhino 파일 읽기 | rhino3dm 8.4.0 | MIT | 쓸 때 jsDelivr에서 불러옴 |
+| 도면 PDF의 글자 읽기 | pdf.js(pdfjs-dist) 3.11.174 | Apache-2.0 | 쓸 때 jsDelivr에서 불러옴. 원본은 바꾸지 않음 |
 | SketchUp 파일 읽기 | openskp 1.11.0 | MIT | `js/vendor/openskp.js`에 포함 |
 | Revit 파일 읽기 | rvt-rs 0.29.0 (5a48202) | Apache-2.0 | 소스를 웹어셈블리로 빌드해 `js/vendor/rvt/`에 포함. `LICENSE.txt`, `NOTICE.txt` 동봉. 원본은 바꾸지 않음 |
 | AutoCAD 파일 읽기 | LibreDWG (@mlightcad/libredwg-web 0.9.16) | GPL-3.0 | 쓸 때 jsDelivr에서 불러옴. 소스: https://github.com/mlightcad/libredwg-web |

@@ -180,6 +180,14 @@
       if (area2(poly) > 0) poly.reverse(); // 시계 방향으로 통일
       out = { poly, area: Math.abs(area2(poly)), src: best.src, name: best.name, raw: best.poly.length };
     }
+    // 건물에 비해 터무니없이 넓은 면은 대지 경계가 아니라 주변 지형 모델로 본다
+    model._siteNote = '';
+    if (out) {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const o of model.objects) { if (o.c === 'site' || o.c === 'exclude' || !o.tris || !o.bb) continue; if (o.bb.x0 < x0) x0 = o.bb.x0; if (o.bb.x1 > x1) x1 = o.bb.x1; if (o.bb.z0 < z0) z0 = o.bb.z0; if (o.bb.z1 > z1) z1 = o.bb.z1; }
+      const box = isFinite(x0) ? (x1 - x0) * (z1 - z0) : 0;
+      if (box > 0 && out.area > Math.max(20000, 60 * box)) { model._siteNote = '대지 레이어의 면(약 ' + Math.round(out.area).toLocaleString('ko-KR') + '㎡)이 건물에 비해 너무 넓어 주변 지형으로 보고 대지 경계로 쓰지 않았습니다.'; out = null; }
+    }
     model._siteKey = key; model._site = out;
     return out;
   }

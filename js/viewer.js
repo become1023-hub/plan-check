@@ -7,13 +7,16 @@
   let groups = [], lines = [], labels = [], grid = null;
   let dirty = true, ready = false, mass = false, clip = null, bounds = null;
   let lastModel = null, lastFacts = null;
+  let simSig = '', simT = null, simAll = true, simClock = 0, lastTs = 0, fly = null, clipF = null; // 공정 시뮬레이션: 만든 장면의 표식, 지금 시점, 장비 시계, 시점 이동, 기초 타설 단면
   let hi = false, onPick = null, picked = null, pickMesh = null; // 추정 강조 켬/끔, 객체를 눌렀을 때 부를 함수, 고른 객체
 
   const PAL = {
     light: { bg: 0xe9edf3, grid: 0xc3cbd8, grid2: 0xd9dee7, active: 0xf47230, bad: 0xdc3c3d, edge: 0x1b2636, guess: 0xe0a100, none: 0x9a5bd6, user: 0x1f9d73, dim: 0xcfd5de, pick: 0xf47230,
-      cat: { column: 0x2f4a6d, beam: 0x4a6a94, slab: 0xc3ccd9, wall: 0x8f9bad, roof: 0xa3aebd, found: 0x756f66, stair: 0xa9b2bf, env: 0x7fb7c9, other: 0xd2d7df, mass: 0xaeb8c6 } },
+      cat: { column: 0x2f4a6d, beam: 0x4a6a94, slab: 0xc3ccd9, wall: 0x8f9bad, roof: 0xa3aebd, found: 0x756f66, stair: 0xa9b2bf, env: 0x7fb7c9, other: 0xd2d7df, mass: 0xaeb8c6 },
+      sim: { ground: 0xdde2e9, soil: 0xb49a78, steel: 0x4c5563, wall: 0x9aa3b0, equip: 0xf2b632, dark: 0x2c3442, conc: 0xcfd5dd, form: 0xd98f3e, pour: 0x9fb0c4, fence: 0xf4f6f9, duct: 0x5aa3c7, fin: 0xf3ead7, tree: 0x4f9d69, load: 0xdc3c3d, tent: 0x7fb7c9, scaf: 0x4c5563 } },
     dark: { bg: 0x0c121c, grid: 0x2a3649, grid2: 0x1a2332, active: 0xf47230, bad: 0xf0696a, edge: 0x05080d, guess: 0xf2b632, none: 0xb18cf0, user: 0x3fc79a, dim: 0x364154, pick: 0xff8a4d,
-      cat: { column: 0x8fb0de, beam: 0x6f93c7, slab: 0x4a566a, wall: 0x66738a, roof: 0x58647a, found: 0x8a8172, stair: 0x5d6980, env: 0x4f9db5, other: 0x3d4759, mass: 0x5a667c } }
+      cat: { column: 0x8fb0de, beam: 0x6f93c7, slab: 0x4a566a, wall: 0x66738a, roof: 0x58647a, found: 0x8a8172, stair: 0x5d6980, env: 0x4f9db5, other: 0x3d4759, mass: 0x5a667c },
+      sim: { ground: 0x161d29, soil: 0x6b5a45, steel: 0x9aa6b8, wall: 0x5d6980, equip: 0xf2b632, dark: 0xc9d2e0, conc: 0x55617a, form: 0xd98f3e, pour: 0x7d8ca6, fence: 0x2a3649, duct: 0x4f9db5, fin: 0x6d6a5c, tree: 0x4f9d69, load: 0xf0696a, tent: 0x4f9db5, scaf: 0x9aa6b8 } }
   };
   function theme() {
     const t = document.documentElement.getAttribute('data-theme');
@@ -60,6 +63,8 @@
       onPick(o);
     });
     clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
+    clipF = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1e9);
+    if (controls) controls.addEventListener('start', () => { fly = null; });
     const ro = new ResizeObserver(() => resize());
     ro.observe(host);
     resize();
@@ -70,7 +75,11 @@
       if (mq.addEventListener) mq.addEventListener('change', () => V.retheme());
     }
     ready = true;
-    (function loop() {
+    (function loop(ts) {
+      const dt = Math.min(0.1, Math.max(0, ((ts || 0) - lastTs) / 1000)); lastTs = ts || 0;
+      if (fly) flyStep(ts || 0);
+      // 공정 시점을 보고 있는 동안에는 장비가 계속 움직인다
+      if (!simAll && root.BimSim && root.BimSim.ready() && !document.hidden) { simClock += dt; root.BimSim.apply(simT, simClock, false); dirty = true; }
       if (dirty) { dirty = false; twoPoint(); renderer.render(scene, camera); placeLabels(); }
       requestAnimationFrame(loop);
     })();
@@ -95,6 +104,25 @@
     camera.updateMatrixWorld(true);
   }
   const fitC = { x: 0, y: 0, z: 0 };
+  // 시점을 부드럽게 옮긴다. fo = { x, y, z(보는 곳), r(담을 크기), el(내려다보는 각, 도) }. 보는 방향(방위)은 그대로 둔다
+  V.flyTo = function (fo, ms) {
+    if (!fo || !camera || !controls) return;
+    const tg = controls.target, p = camera.position;
+    const az = Math.atan2(p.x - tg.x, p.z - tg.z), el = (fo.el != null ? fo.el : 20) * Math.PI / 180;
+    const half = camera.fov * Math.PI / 360, halfH = Math.atan(Math.tan(half) * Math.min(1, camera.aspect));
+    const dist = fo.r / Math.sin(Math.min(half, halfH)) * 1.12;
+    fly = { t0: null, ms: ms || 900, dist, a: [tg.x, tg.y, tg.z, p.x, p.y, p.z], b: [fo.x, fo.y, fo.z, fo.x + Math.sin(az) * Math.cos(el) * dist, fo.y + Math.sin(el) * dist, fo.z + Math.cos(az) * Math.cos(el) * dist] };
+    dirty = true;
+  };
+  function flyStep(ts) {
+    if (fly.t0 == null) fly.t0 = ts;
+    let k = Math.min(1, (ts - fly.t0) / fly.ms); k = k * k * (3 - 2 * k);
+    const a = fly.a, b = fly.b, L = (i) => a[i] + (b[i] - a[i]) * k;
+    controls.target.set(L(0), L(1), L(2)); camera.position.set(L(3), L(4), L(5));
+    if (k >= 1) { camera.near = Math.max(0.1, fly.dist / 300); camera.far = Math.max(camera.far, fly.dist * 30); fly = null; }
+    controls.update();
+    dirty = true;
+  }
 
   function resize() {
     if (!renderer) return;
@@ -154,6 +182,7 @@
     const m = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     if (cat === 'env' && !(hi && src !== 'type' && src !== 'name')) { m.transparent = true; m.opacity = 0.24; m.depthWrite = false; }
     if (cat === 'mass') { m.clippingPlanes = [clip]; }
+    if (cat === 'found') { m.clippingPlanes = [clipF]; }
     return m;
   }
 
@@ -162,6 +191,7 @@
     if (!ready) return;
     lastModel = model; lastFacts = facts;
     clear();
+    if (root.BimSim) { root.BimSim.dispose(scene); simSig = ''; }
     const buckets = new Map();
     let total = 0;
     const b = { x0: Infinity, y0: Infinity, z0: Infinity, x1: -Infinity, y1: -Infinity, z1: -Infinity };
@@ -205,6 +235,7 @@
         const eg = new THREE.EdgesGeometry(geo, 28);
         const em = new THREE.LineBasicMaterial({ color: pal().edge, transparent: true, opacity: theme() === 'dark' ? 0.55 : 0.28 });
         if (bk.cat === 'mass') em.clippingPlanes = [clip];
+        if (bk.cat === 'found') em.clippingPlanes = [clipF];
         g.edges = new THREE.LineSegments(eg, em);
         scene.add(g.edges);
       }
@@ -309,10 +340,20 @@
   };
 
   // 공정 재생: t(일) 시점에 지어진 부분만 보이고, 짓는 중인 부분은 강조
-  V.setTime = function (t, sc, facts) {
+  let lastSet = null;
+  V.setTime = function (t, sc, facts, res) {
     if (!ready || !sc || !facts) return;
-    const p = pal();
+    lastSet = [t, sc, facts, res];
+    const p = pal(), Sim = root.BimSim;
     const all = t == null || t >= sc.total - 0.5;
+    // 가설물·장비 장면: 모델·공정·고른 공법·화면 색이 바뀌면 다시 만든다
+    if (Sim && lastModel && res && !mass) {
+      const pl = (res.d && res.d.plan && res.d.plan.list) || [];
+      const sig = [lastModel.name, lastModel.objects.length, facts.tris, sc.total.toFixed(1), sc.tasks.map((k) => k.id + Math.round(k.start)).join(','), pl.map((x) => x.id).join(','), theme()].join('|');
+      if (sig !== simSig) { simSig = sig; try { Sim.build(THREE, scene, { model: lastModel, facts, res, pal: p.sim }); } catch (e) { Sim.dispose(scene); if (root.console) console.warn('sim', e); } }
+    }
+    simT = t; simAll = all || mass;
+    if (Sim && Sim.ready()) Sim.apply(t, simClock, simAll);
     const ftBy = new Map();
     for (const ft of sc.floorTimes) ftBy.set(ft.i, ft);
     const nFl = facts.floors.length;
@@ -321,15 +362,28 @@
     const tk = {};
     for (const k of sc.tasks) tk[k.id] = k;
     const span = (fi, a, b) => { const k = clampN((fi - gi) / nA, 0, 1); const d = (b - a) / nA; return [a + k * (b - a), a + k * (b - a) + d]; };
+    // 기초는 한쪽부터 타설되는 모습으로(단면을 밀어 가며 드러낸다)
+    const pour = !all && Sim && Sim.ready() ? Sim.pourAt(t) : null;
+    if (pour && pour.k >= 0) { clipF.normal.set(-pour.ax.ux, 0, -pour.ax.uz); clipF.constant = pour.ax.u0 - 2 + (pour.ax.u1 - pour.ax.u0 + 4) * pour.k; }
+    else { clipF.normal.set(-1, 0, 0); clipF.constant = 1e9; }
     for (const g of groups) {
-      let st = 0, en = 0;
-      if (g.cat === 'mass') { g.mesh.visible = true; if (g.edges) g.edges.visible = true; continue; }
-      if (g.cat === 'found' || g.fi < 0) { st = tk.found.start; en = tk.found.end; }
+      let st = 0, en = 0, state = '';
+      if (g.cat === 'mass' && mass) { g.mesh.visible = true; if (g.edges) g.edges.visible = true; continue; }
+      if (g.cat === 'found' || g.fi < 0) {
+        st = tk.found.start; en = tk.found.end;
+        if (pour && g.cat === 'found') { if (pour.k <= 0) st = Infinity; else if (t < en + 3) state = 'pour'; }
+      }
       else if (g.cat === 'env') { const a = g.fi < gi ? [tk.sub ? tk.sub.start : sc.supStart, sc.supStart] : span(g.fi, sc.envStart, sc.envEnd); st = a[0]; en = a[1]; }
       else if (g.cat === 'other') { const a = span(Math.max(g.fi, gi), sc.finStart, sc.finEnd); st = a[0]; en = a[1]; }
       else {
         const ft = ftBy.get(g.fi);
-        if (ft) { st = ft.start; en = ft.end; if (g.cat === 'slab' || g.cat === 'beam' || g.cat === 'roof') st = ft.start + (ft.end - ft.start) * 0.55; }
+        if (ft) {
+          // 한 층: 기둥·벽 거푸집 → 타설 → 슬래브·보 거푸집 → 타설
+          const d = ft.end - ft.start, horiz = g.cat === 'slab' || g.cat === 'beam' || g.cat === 'roof';
+          st = horiz ? ft.start + d * 0.55 : ft.start; en = ft.end;
+          const k = horiz ? (t - st) / (d * 0.45) : (t - st) / (d * 0.55);
+          if (t >= st && k < 1) state = k < 0.62 ? 'form' : 'pour';
+        }
         else { st = sc.frameEnd - 10; en = sc.frameEnd; }
       }
       const vis = all || t >= st;
@@ -337,7 +391,7 @@
       g.mesh.visible = vis;
       if (g.edges) g.edges.visible = vis;
       const base = hi ? hiColor(g.src) : g.special === 'transfer' ? p.bad : (p.cat[g.cat] != null ? p.cat[g.cat] : p.cat.other);
-      g.mesh.material.color.setHex(active ? p.active : base);
+      g.mesh.material.color.setHex(all ? base : state === 'form' ? p.sim.form : state === 'pour' ? p.sim.pour : active && (g.cat === 'env' || g.cat === 'other') ? p.active : base);
       if (g.cat === 'env' && g.mesh.material.transparent) g.mesh.material.opacity = active ? 0.7 : 0.24;
     }
     if (mass && clip) {
@@ -353,10 +407,13 @@
         clip.constant = y;
       }
     }
-    for (const l of labels) l.el.style.opacity = all ? '' : '0.25';
+    for (const l of labels) l.el.style.opacity = all ? '' : '0';
     for (const l of lines) l.visible = all;
+    if (grid) grid.visible = all || mass || !(Sim && Sim.ready());
     dirty = true;
   };
+  // 공정 단계에 맞는 시점으로 옮긴다(view: 'site' 대지 전체, 'pit' 지하, 'bldg' 건물)
+  V.focusPhase = function (view) { const Sim = root.BimSim; if (Sim && Sim.ready()) V.flyTo(Sim.focus(view)); };
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
 
   V.retheme = function () {
@@ -365,6 +422,7 @@
     V.setModel(lastModel, lastFacts, true);
     camera.position.copy(cp);
     if (controls && tg) { controls.target.copy(tg); controls.update(); }
+    if (lastSet && lastSet[2] === lastFacts) V.setTime(lastSet[0], lastSet[1], lastSet[2], lastSet[3]);
     dirty = true;
   };
   V.onPick = function (fn) { onPick = fn; };
