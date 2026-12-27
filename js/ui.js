@@ -617,6 +617,7 @@
     ) : r === 2 ? (
       '<div class="card"><h4>공정표</h4>' + C.gantt(sc) + '<p class="cap">왼쪽 3D 화면 아래의 재생 단추를 누르면 이 순서대로 건물이 올라갑니다. 세로선이 현재 시점입니다. 막대 길이는 비작업일을 포함한 달력 기준입니다.</p></div>'
     ) : checkCards(res.bd) + buildBasis());
+    buildParts = parts;
     $('tab-build').innerHTML =
       '<p class="lead">' + leadFor(res.bd, ['시공하기', '시공할', '시공에']) + '</p>' +
       '<div class="tiles">' +
@@ -871,18 +872,49 @@
     if (calm) { if (!curBusy) swap(); return; }
     if (curBusy) return; // 넘기는 중이면 끝날 때 마지막으로 고른 챕터가 열린다
     // 챕터 넘김: 먹색 면이 아래에서 올라와 덮고(번호·이름), 새 챕터를 연 뒤 위로 걷힌다
-    curBusy = true;
     const r = $('panel').getBoundingClientRect();
-    cur.style.left = r.left + 'px'; cur.style.top = r.top + 'px'; cur.style.width = r.width + 'px'; cur.style.height = Math.max(0, window.innerHeight - r.top) + 'px';
-    $('curNo').textContent = CH[t][0]; $('curName').textContent = CH[t][1];
-    cur.className = 'curtain is-in';
-    setTimeout(() => {
+    curtainRun(CH[t][0], CH[t][1], { left: r.left, top: r.top, width: r.width, height: Math.max(0, window.innerHeight - r.top) }, () => {
       $('curNo').textContent = CH[tab][0]; $('curName').textContent = CH[tab][1];
       swap(); $('panel').scrollTop = 0;
+    });
+  }
+  // 먹색 면이 아래에서 올라와 덮고(번호·이름), 가려진 사이에 mid()로 화면을 바꾼 뒤 위로 걷힌다
+  function curtainRun(no, name, rect, mid) {
+    const cur = $('curtain');
+    if (!cur || curBusy || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) { if (!curBusy) mid(); return; }
+    curBusy = true;
+    cur.style.left = rect.left + 'px'; cur.style.top = rect.top + 'px'; cur.style.width = rect.width + 'px'; cur.style.height = rect.height + 'px';
+    $('curNo').textContent = no; $('curName').textContent = name;
+    cur.className = 'curtain is-in';
+    setTimeout(() => {
+      try { mid(); } catch (e) { if (window.console) console.warn(e); }
       cur.className = 'curtain is-out';
       setTimeout(() => { cur.className = 'curtain'; curBusy = false; }, 540);
     }, 640);
   }
+
+  // ───────── 시작: 첫 화면 → 모델·도면 넣기 → 시뮬레이션 시작 ─────────
+  const full = () => ({ left: 0, top: 0, width: window.innerWidth, height: window.innerHeight });
+  function gateShow(which) { // 'intro' | 'load' | null(닫기)
+    const g = $('gate'); if (!g) return;
+    g.hidden = !which; document.body.classList.toggle('is-gate', !!which);
+    $('gateIntro').hidden = which !== 'intro'; $('gateLoad').hidden = which !== 'load';
+    const pg = which === 'intro' ? $('gateIntro') : which === 'load' ? $('gateLoad') : null;
+    if (pg) { pg.classList.remove('is-enter'); void pg.offsetWidth; pg.classList.add('is-enter'); }
+    if (which === 'load') gateSync();
+  }
+  function gateSay(text) { const el = $('gateStatus'); if (el) el.textContent = text || ''; }
+  // 넣은 파일의 상태를 넣기 화면에 적는다
+  function gateSync() {
+    if (!$('gateRun')) return;
+    const ok = !!(model && !model.sample && facts);
+    $('gateModel').classList.toggle('is-done', ok);
+    $('gateModelSt').textContent = ok ? model.name + ' · 요소 ' + int(model.objects.length) + '개 · ' + $('tbSize').textContent + ' · ' + $('tbGfa').textContent : '파일 고르기 · 끌어다 놓기';
+    $('gatePdf').classList.toggle('is-done', !!dwg);
+    $('gatePdfSt').textContent = dwg ? dwg.pages.length + '장 · 층 ' + dwg.sum.floors.length + '개 · 실 ' + dwg.sum.rooms + '개' : '여러 장 가능';
+    $('gateRun').disabled = !ok;
+  }
+
   // 새 챕터의 내용이 위에서부터 차례로 떠오른다
   function enterTab(id) {
     const el = $('tab-' + id);
@@ -1005,7 +1037,7 @@
       prog.firstChild.style.width = ((k + 1) / N * 100).toFixed(1) + '%';
       const ti = TABS.indexOf(id), nx = TABS[(ti + 1) % TABS.length];
       nav.innerHTML = '<button type="button" class="btn" data-pg-go="' + (k - 1) + '"' + (k === 0 ? ' disabled' : '') + '>← 이전</button><span class="pg-count">' + no(k) + ' / ' + no(N - 1) + '</span>' +
-        '<button type="button" class="btn btn-primary" data-pg-next="1">확인 · 다음 ' + esc(k + 1 < N ? pages[k + 1].title : CH[nx][0] + ' ' + CH[nx][1]) + ' →</button>';
+        '<button type="button" class="btn btn-primary" data-pg-next="1">확인 · ' + esc(k + 1 < N ? '다음 ' + pages[k + 1].title : ti === TABS.length - 1 ? '보고서 만들기' : '다음 ' + CH[nx][0] + ' ' + CH[nx][1]) + ' →</button>';
       const cur = rail.querySelector('.is-cur'); if (cur && rail.scrollWidth > rail.clientWidth) rail.scrollLeft = Math.max(0, cur.offsetLeft - 60);
     }
   }
@@ -1014,7 +1046,7 @@
     if (!pages.length || !t) return;
     const k = Math.max(0, pages.findIndex((p) => p.title === pgCur[id]));
     if (confirm) (pgDone[id] || (pgDone[id] = new Set())).add(pages[k].title);
-    if (n >= pages.length) { polishAll(); showTab(TABS[(TABS.indexOf(id) + 1) % TABS.length]); return; }
+    if (n >= pages.length) { polishAll(); if (TABS.indexOf(id) === TABS.length - 1) openReport(); else showTab(TABS[TABS.indexOf(id) + 1]); return; }
     const to = Math.max(0, n);
     pgCur[id] = pages[to].title;
     polishAll();
@@ -1027,6 +1059,97 @@
     const pn = $('panel'), rail = t.querySelector(':scope > .pg-rail');
     if (pn && rail) { const r = rail.getBoundingClientRect(), pr = pn.getBoundingClientRect(); if (r.top < pr.top + 40 || r.top > pr.bottom - 200) pn.scrollTop += r.top - pr.top - 56; }
     if (id === 'site') SM.show();
+  }
+  // ───────── 보고서: 모든 챕터의 결과와 공정 장면을 한 묶음으로. 인쇄(PDF)하거나 HTML 파일로 저장 ─────────
+  let buildParts = null;
+  // 복제한 내용을 보고서용으로 정리: 단추·차례·접힌 설명을 걷어 내고, 입력 칸은 값 글자로, 확인·재검토 항목은 이유와 고치는 방법까지 펼친다
+  function rpClean(c, src) {
+    if (src) {
+      const so = Array.from(src.querySelectorAll('input, select, textarea')), co = Array.from(c.querySelectorAll('input, select, textarea'));
+      co.forEach((el, i) => { const o = so[i]; if (!o) { el.remove(); return; } const s = document.createElement('span'); s.className = 'rp-val'; s.textContent = o.type === 'checkbox' || o.type === 'radio' ? (o.checked ? '✓' : '–') : o.tagName === 'SELECT' ? (o.selectedOptions[0] ? o.selectedOptions[0].textContent : '–') : (o.value || o.placeholder || '–'); el.replaceWith(s); });
+    }
+    c.querySelectorAll('.dwg-th').forEach((b) => { const f = document.createElement('figure'); f.className = 'dwg-th'; f.innerHTML = b.innerHTML; b.replaceWith(f); });
+    c.querySelectorAll('.pg-rail, .pg-prog, .pg-nav, .ch-next, .drop, button, .map-search, .map-results, .map-tools, .map-leaf, .map-view, .map-layers, .map-msg, details.why, details.fold, details.calc, .dwg-ai, .card > p.cap, .hint, .lead, .wz-rail, .wz-prog, .wz-nav').forEach((el) => el.remove());
+    // 요소 분류(도면층 표)는 보고서에 싣지 않는다
+    c.querySelectorAll('h3.sec').forEach((h) => { if (h.textContent.trim() !== '요소 분류') return; let n = h.nextElementSibling; while (n && !n.matches('h3.sec')) { const x = n.nextElementSibling; n.remove(); n = x; } h.remove(); });
+    c.querySelectorAll('.pg-off').forEach((el) => el.classList.remove('pg-off'));
+    c.querySelectorAll('.pg-in, .pg-back').forEach((el) => el.classList.remove('pg-in', 'pg-back'));
+    c.querySelectorAll('.chk-card').forEach((el) => { const p = el.querySelector('.chk-head .pill'); el.classList.toggle('is-open', !!p && (p.classList.contains('is-bad') || p.classList.contains('is-warn'))); });
+    c.querySelectorAll('.sv').forEach((el) => el.classList.add('is-open'));
+    const sum = c.querySelector('.ch-sum'); if (sum) { const p = sum.querySelector('p'), d = document.createElement('p'); d.className = 'rp-sum'; d.innerHTML = p ? p.innerHTML : ''; sum.replaceWith(d); }
+    c.querySelectorAll('h3, h4').forEach((h) => { const s = SHORT[h.textContent.trim()]; if (s) h.textContent = s; });
+    c.querySelectorAll('[id]').forEach((el) => { if (!el.closest('svg')) el.removeAttribute('id'); });
+    c.querySelectorAll('[tabindex]').forEach((el) => el.removeAttribute('tabindex'));
+    c.querySelectorAll('[role="button"], [role="radio"]').forEach((el) => el.removeAttribute('role'));
+    c.querySelectorAll('a[data-go]').forEach((el) => { const s = document.createElement('span'); s.textContent = el.textContent; el.replaceWith(s); });
+    return c;
+  }
+  function reportHTML() {
+    const sc = res.sc, now = new Date(), d2 = (n) => String(n).padStart(2, '0'), no = (n) => d2(n + 1);
+    const dateS = now.getFullYear() + '.' + d2(now.getMonth() + 1) + '.' + d2(now.getDate());
+    const tx = (id) => esc(($(id).textContent || '').trim());
+    // 확인한 쪽 수
+    let total = 0, done = 0;
+    for (const id of TABS) { if (id === 'build') { const ss = wzSteps(); total += ss.length; done += ss.filter((s) => mDone.has(s.id)).length; } else { const pg = pgPages[id] || []; total += pg.length; done += pg.filter((p) => pgDone[id] && pgDone[id].has(p.title)).length; } }
+    const vds = Array.from(document.querySelectorAll('#verdicts .vd')).map((v) => '<div class="' + esc(v.className) + '"><small>' + esc(v.querySelector('small').textContent) + '</small><b>' + esc(v.querySelector('b').textContent) + '</b><span>' + esc(v.querySelector('span').textContent) + '</span></div>').join('');
+    const can3d = V.ok() && facts.mode !== 'mass' && SIM;
+    const hero = V.ok() ? V.snap(null, 'bldg', sc, facts, res) : '';
+    const cover = '<section class="rp-page rp-cover"><div class="rp-cv-l"><p class="rp-k">PLAN CHECK · 건축계획안 시공 검토</p><h1>' + tx('tbProject') + '</h1>' +
+      '<dl class="rp-facts"><div><dt>용도</dt><dd>' + tx('tbUse') + '</dd></div><div><dt>구조</dt><dd>' + tx('tbSys') + '</dd></div><div><dt>규모</dt><dd>' + tx('tbSize') + '</dd></div><div><dt>연면적</dt><dd>' + tx('tbGfa') + '</dd></div><div><dt>공사 기간</dt><dd>' + f1(sc.months) + '개월 · ' + sc.start.y + '.' + d2(sc.start.m) + ' → ' + sc.end.y + '.' + d2(sc.end.m) + '</dd></div><div><dt>모델</dt><dd>' + tx('tbFile') + '</dd></div></dl>' +
+      '<p class="rp-date">' + dateS + ' · 확인한 쪽 ' + done + ' / ' + total + (done < total ? ' · 아직 확인하지 않은 쪽 ' + (total - done) : ' · 모두 확인') + '</p><p class="rp-date">공개 자료와 경험식에 기반한 개략 검토입니다. 구조 계산, 견적, 인허가 검토를 대신하지 않습니다.</p></div>' +
+      '<div class="rp-cv-r">' + (hero ? '<img src="' + hero + '" alt="완성 모습">' : '') + '</div><div class="rp-vd">' + vds + '</div></section>';
+    // 공정 장면
+    let scenes = '';
+    if (can3d) {
+      const plan = res.d.plan || {}, ph = SIM.phases(sc);
+      scenes = '<section class="rp-page"><header class="ch-head"><div class="ch-t"><span class="ch-no">05</span><h2>공정 장면</h2></div></header><div class="rp-scenes">' + ph.map((p, i) => {
+        const img = V.snap(p.start + (p.end - p.start) * 0.72, p.view, sc, facts, res), ms = (PH_STAGES[p.key] || []).map((k) => (plan[k] && plan[k].opt ? plan[k].opt.n : '')).filter(Boolean);
+        return '<figure>' + (img ? '<img src="' + img + '" alt="' + esc(p.name) + ' 장면">' : '') + '<figcaption><small>' + no(i) + '</small><b>' + esc(p.name) + '</b><span>' + C.dateAt(sc, p.start) + ' → ' + C.dateAt(sc, Math.max(p.start, p.end - 1)) + ' · ' + Math.round(p.end - p.start) + '일</span>' + (ms.length ? '<em>' + esc(ms.join(' · ')) + '</em>' : '') + '</figcaption></figure>';
+      }).join('') + '</div></section>';
+    }
+    // 챕터
+    const chapter = (id) => {
+      const box = document.createElement('div'); box.className = 'rp-ch';
+      if (id === 'build') {
+        const L = wzList(), tiles = $('tab-build').querySelector('.tiles');
+        box.innerHTML = '<header class="ch-head"><div class="ch-t"><span class="ch-no">' + CH[id][0] + '</span><h2>' + CH[id][1] + '</h2></div></header>' + (tiles ? tiles.outerHTML : '') +
+          '<div class="rp-body"><h3 class="sec">고른 공법</h3><div class="wz-sum">' + L.map((it, n) => '<div class="wz-sumrow"><span>' + no(n) + '</span><b>' + esc(it.stage.name) + '</b><em>' + esc(it.opt.n) + '</em><i class="pill ' + (it.auto ? 'is-ok">권장' : 'is-warn">변경') + '</i></div>').join('') + '</div>' +
+          (buildParts ? '<h3 class="sec">기간 구성</h3>' + buildParts(0) + '<h3 class="sec">월별 비작업일</h3>' + buildParts(1) + '<h3 class="sec">공정표</h3>' + buildParts(2) + '<h3 class="sec">시공성 검토</h3>' + buildParts(3) : '') + '</div>';
+        rpClean(box, null);
+      } else {
+        const src = $('tab-' + id), c = rpClean(src.cloneNode(true), src), body = document.createElement('div'); body.className = 'rp-body';
+        Array.from(c.children).forEach((el) => { if (el.classList.contains('ch-head') || el.classList.contains('tiles')) box.appendChild(el); else body.appendChild(el); });
+        box.appendChild(body);
+      }
+      return '<section class="rp-page">' + box.outerHTML + '</section>';
+    };
+    return cover + scenes + TABS.map(chapter).join('');
+  }
+  function openReport() {
+    if (!res) return;
+    stopPlay();
+    const box = $('report');
+    box.innerHTML = '<div class="rp-tools"><b>검토 보고서</b><span class="cap" id="rpNote"></span><button type="button" class="btn btn-primary" data-rp="print">인쇄 · PDF로 저장</button><button type="button" class="btn" data-rp="html">HTML 파일로 저장</button><button type="button" class="btn btn-ghost" data-rp="close">닫기</button></div><div id="rpBody">' + reportHTML() + '</div>';
+    document.body.classList.add('is-report');
+    box.scrollTop = 0;
+    const f = box.querySelector('[data-rp="print"]'); if (f) f.focus();
+  }
+  function closeReport() { document.body.classList.remove('is-report'); $('report').innerHTML = ''; }
+  async function saveReportHTML() {
+    const note = $('rpNote'), body = $('rpBody');
+    if (!body) return;
+    try {
+      const css = await Promise.all(['css/app.css', 'css/mono.css'].map((u) => fetch(u).then((r) => (r.ok ? r.text() : ''))));
+      const tok = document.querySelector('head style') ? document.querySelector('head style').textContent : '';
+      const name = ($('tbProject').textContent || '').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'plan-check';
+      const html = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + esc(name) + ' 검토 보고서</title>' +
+        '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"><style>' + tok.replace(/<\/style/gi, '') + css.join('\n').replace(/<\/style/gi, '') + 'html,body{height:auto!important;overflow:auto!important}body.is-report #report{position:static;overflow:visible}</style></head><body class="is-report"><div id="report">' + body.innerHTML + '</div></body></html>';
+      const file = name + ' 검토 보고서.html';
+      const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+      if (dl) await dl.save({ filename: file, data: html });
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' })); a.download = file; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
+      if (note) note.textContent = '저장했습니다';
+    } catch (e) { if (note) note.textContent = e && e.code === 'declined' ? '저장을 취소했습니다' : '저장하지 못했습니다'; }
   }
   function polishAll() {
     if (polishing) return;
@@ -1180,10 +1303,12 @@
     msg.hidden = false; msg.textContent = '모델을 읽는 중…';
     $('loadError').innerHTML = '';
     try {
-      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; });
+      $('gateError').innerHTML = ''; gateSay('모델을 읽는 중…');
+      const m = await L.load(file, (p, text) => { msg.textContent = (text || '읽는 중') + ' · ' + Math.round(p * 100) + '%'; gateSay(msg.textContent); });
       msg.hidden = true;
       setModel(m);
       showTab('plan');
+      gateSay(''); gateSync();
     } catch (e) {
       msg.hidden = true;
       if (e && e.guide) {
@@ -1193,6 +1318,7 @@
       }
       showTab('plan');
       $('loadError').scrollIntoView({ block: 'nearest' });
+      $('gateError').innerHTML = $('loadError').innerHTML; gateSay(''); gateSync();
     }
   }
 
@@ -1218,7 +1344,8 @@
     if (!PDF) return;
     msg.hidden = false; msg.textContent = '도면을 읽는 중…';
     try {
-      const r = await PDF.read(files, (p, name) => { msg.textContent = '도면을 읽는 중 · ' + name + ' · ' + Math.round(p * 100) + '%'; });
+      gateSay('도면을 읽는 중…');
+      const r = await PDF.read(files, (p, name) => { msg.textContent = '도면을 읽는 중 · ' + name + ' · ' + Math.round(p * 100) + '%'; gateSay(msg.textContent); });
       const old = dwg && dwg.pages ? dwg.pages.filter((p) => !files.some((f) => f.name === p.file)) : [];
       const pages = old.concat(r.pages);
       dwg = { pages, sum: PDF.combine(pages), on: true, off: null, useOn: true, prevUse: null, ai: null, err: '' };
@@ -1227,9 +1354,11 @@
       showTab('plan');
       recompute('view', true);
       const el = $('dwgBox'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+      gateSay(''); gateSync();
     } catch (e) {
       msg.hidden = true;
       $('loadError').innerHTML = '<div class="alert"><b>도면 PDF를 읽지 못했습니다.</b> ' + esc((e && e.message) || '알 수 없는 오류') + '</div>';
+      $('gateError').innerHTML = $('loadError').innerHTML; gateSay(''); gateSync();
     }
   }
   const zs = (z) => (z == null ? '—' : (z > 0 ? '+' : z < 0 ? '−' : '±') + Math.abs(z).toFixed(2));
@@ -1320,7 +1449,6 @@
       if (act === 'clear') { if (dwg.prevUse && model && !model.sample) { S.use = dwg.prevUse; syncForms(); save(); } dwg = null; dwgToModel(); recompute('view', true); }
       else if (act === 'ai') askClaudeDwg();
     });
-    $('btnSample').addEventListener('click', () => setModel(M.sampleModel(), { applyDefaults: true }));
     $('btnFit').addEventListener('click', () => V.fit());
     // 끌어다 놓기
     let depth = 0;
@@ -1521,13 +1649,26 @@
     buildForms();
     bind();
     initTheme();
+    $('btnReport').addEventListener('click', openReport);
+    $('gateStart').addEventListener('click', () => curtainRun('00', '모델 · 도면', full(), () => gateShow('load')));
+    $('gateBack').addEventListener('click', () => gateShow('intro'));
+    $('gateModel').addEventListener('click', () => $('gateModelIn').click());
+    $('gatePdf').addEventListener('click', () => $('gatePdfIn').click());
+    $('gateModelIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs); });
+    $('gatePdfIn').addEventListener('change', (e) => { const fs = Array.from(e.target.files || []); e.target.value = ''; openFiles(fs); });
+    $('gateRun').addEventListener('click', () => { if (!model || !facts) return; curtainRun('01', '계획안', full(), () => { gateShow(null); tabShown = ''; showTab('plan', true); $('panel').scrollTop = 0; if (V.ok()) V.fit(); }); });
+    $('btnHome').addEventListener('click', () => curtainRun('00', '모델 · 도면', full(), () => gateShow('load')));
+    document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('#report [data-rp]'); if (!b) return; const k = b.getAttribute('data-rp'); if (k === 'close') closeReport(); else if (k === 'print') window.print(); else if (k === 'html') saveReportHTML(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('is-report')) closeReport(); });
     const ok = V.init($('viewport'));
     if (!ok) { $('vpMsg').hidden = false; $('vpMsg').textContent = '이 브라우저에서는 3D 보기를 열 수 없습니다. 검토 결과는 오른쪽에서 그대로 볼 수 있습니다.'; }
-    setModel(M.sampleModel());
+    const demo = /[?&]demo\b/.test(location.search);
+    if (demo) setModel(M.sampleModel());
     buildForms();
     const h = location.hash.replace('#', '');
-    showTab(TABS.indexOf(h) >= 0 ? h : (saved && saved.tab) || 'plan', true);
+    showTab(demo && TABS.indexOf(h) >= 0 ? h : demo ? (saved && saved.tab) || 'plan' : 'plan', true);
     watchPanel();
+    gateShow(demo ? null : 'intro');
   }
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(() => ({ s: persistable(), tab }));

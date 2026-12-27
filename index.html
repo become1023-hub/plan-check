@@ -34,11 +34,42 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <link rel="stylesheet" href="css/mono.css">
 </head>
 <body>
+<section class="gate" id="gate" aria-label="시작">
+  <div class="gate-pg" id="gateIntro">
+    <header class="gate-top"><span class="tb-kicker">PLAN CHECK</span><div class="theme" role="group" aria-label="화면 밝기"><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button></div></header>
+    <div class="gate-main">
+      <p class="gate-k">건축계획안 시공 검토</p>
+      <h1>BIM<br>시공 시뮬레이션</h1>
+      <ol class="gate-list">
+        <li><i>01</i><b>계획안</b><span>모델 · 도면</span></li><li><i>02</i><b>대지 분석</b><span>용도지역 · 건축선 · 높이</span></li>
+        <li><i>03</i><b>법규</b><span>피난 · 구조 · 소방</span></li><li><i>04</i><b>구조</b><span>스팬 · 층고 · 부재</span></li>
+        <li><i>05</i><b>시공·공정</b><span>공법 · 4D 재생</span></li><li><i>06</i><b>공사비</b><span>직접비 · 간접비</span></li>
+        <li><i>07</i><b>절감</b><span>대안</span></li><li><i>08</i><b>위험</b><span>변동 · 지연 · 안전</span></li>
+      </ol>
+      <div class="gate-act"><button type="button" class="btn btn-primary gate-go" id="gateStart">시작 <span aria-hidden="true">→</span></button></div>
+    </div>
+  </div>
+  <div class="gate-pg" id="gateLoad" hidden>
+    <header class="gate-top"><span class="tb-kicker">PLAN CHECK</span><button type="button" class="btn btn-ghost" id="gateBack">← 처음</button></header>
+    <div class="gate-main">
+      <p class="gate-k">00 · 준비</p>
+      <h1>모델 · 도면</h1>
+      <div class="gate-drops">
+        <button type="button" class="gate-drop" id="gateModel"><small>01 · 모델</small><b>3DM · SKP · RVT · DWG · IFC</b><span id="gateModelSt">파일 고르기 · 끌어다 놓기</span></button>
+        <button type="button" class="gate-drop" id="gatePdf"><small>02 · 도면 · 선택</small><b>PDF 평면도</b><span id="gatePdfSt">여러 장 가능</span></button>
+      </div>
+      <p class="gate-note" id="gateStatus" aria-live="polite"></p>
+      <div id="gateError"></div>
+      <div class="gate-act"><button type="button" class="btn btn-primary gate-go" id="gateRun" disabled>시뮬레이션 시작 <span aria-hidden="true">→</span></button><span class="gate-fine">브라우저 안에서만 처리 · 전송 없음</span></div>
+      <input type="file" id="gateModelIn" hidden accept=".3dm,.skp,.ifc,.rvt,.dwg"><input type="file" id="gatePdfIn" hidden multiple accept=".pdf">
+    </div>
+  </div>
+</section>
 <div class="app">
   <header class="tb">
     <div class="tb-name">
-      <span class="tb-kicker" title="건축계획안 시공 검토">PLAN CHECK</span>
-      <h1 id="tbProject">예시 계획안 · 도서관</h1>
+      <button type="button" class="tb-kicker" id="btnHome" title="처음으로 — 모델·도면 다시 넣기">PLAN CHECK</button>
+      <h1 id="tbProject">—</h1>
     </div>
     <dl class="tb-cells">
       <div><dt>용도</dt><dd id="tbUse">도서관</dd></div>
@@ -49,6 +80,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
     </dl>
     <div class="tb-actions">
       <div class="theme" role="group" aria-label="화면 밝기"><button type="button" data-theme-set="light" aria-pressed="false">Light</button><button type="button" data-theme-set="dark" aria-pressed="false">Dark</button></div>
+      <button type="button" class="btn" id="btnReport">보고서</button>
       <button type="button" class="btn btn-primary" id="btnOpen">파일 열기</button>
       <input type="file" id="fileInput" hidden multiple accept=".3dm,.skp,.ifc,.rvt,.dwg,.pdf">
     </div>
@@ -93,7 +125,6 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
           </div>
           <div class="drop-actions">
             <button type="button" class="btn btn-primary" id="btnOpen2">파일 고르기</button>
-            <button type="button" class="btn" id="btnSample">예시 계획안 보기</button>
           </div>
         </div>
         <div id="loadError"></div>
@@ -323,6 +354,7 @@ body{background:var(--paper);color:var(--ink);font:400 15px/1.6 var(--body);-web
 <script src="js/sitemap.js"></script>
 <script src="js/pdfplan.js"></script>
 <script src="js/ui.js"></script>
+<div id="report" aria-label="검토 보고서"></div>
 <div class="curtain" id="curtain" aria-hidden="true"><b id="curNo"></b><span id="curName"></span></div>
 <dialog id="dwgView" class="dwg-view" aria-label="도면 크게 보기"><form method="dialog"><button class="btn btn-ghost dwg-close" aria-label="닫기">닫기</button></form><p id="dwgViewCap"></p><img id="dwgViewImg" alt=""></dialog>
 </body>

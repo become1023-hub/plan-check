@@ -414,6 +414,29 @@
     if (grid) grid.visible = all || mass || !(Sim && Sim.ready());
     dirty = true;
   };
+  // 보고서용 그림: 시점 t(일, null이면 완성)의 장면을 view 시점에서 한 장 그려 JPEG 주소로 돌려준다. 화면의 시점과 시각은 그대로 되돌린다
+  V.snap = function (t, view, sc, facts, res) {
+    if (!ready || !controls) return '';
+    const keep = lastSet ? lastSet[0] : null, cp = camera.position.clone(), tg = controls.target.clone(), near = camera.near, far = camera.far, wasFly = fly;
+    let url = '';
+    try {
+      fly = null;
+      V.setTime(t, sc, facts, res);
+      const Sim = root.BimSim, fo = t != null && Sim && Sim.ready() ? Sim.focus(view) : null;
+      if (fo) {
+        const az = Math.atan2(cp.x - tg.x, cp.z - tg.z), el = fo.el * Math.PI / 180, half = camera.fov * Math.PI / 360, halfH = Math.atan(Math.tan(half) * Math.min(1, camera.aspect));
+        const dist = fo.r / Math.sin(Math.min(half, halfH)) * 1.12;
+        controls.target.set(fo.x, fo.y, fo.z); camera.position.set(fo.x + Math.sin(az) * Math.cos(el) * dist, fo.y + Math.sin(el) * dist, fo.z + Math.cos(az) * Math.cos(el) * dist);
+        camera.near = Math.max(0.1, dist / 300); camera.far = Math.max(far, dist * 30); camera.updateProjectionMatrix(); controls.update();
+        Sim.apply(t, 37 + (t % 11), false); // 장비가 움직이는 한 순간
+      } else V.fit();
+      twoPoint(); renderer.render(scene, camera);
+      url = renderer.domElement.toDataURL('image/jpeg', 0.86);
+    } catch (e) { url = ''; }
+    camera.position.copy(cp); controls.target.copy(tg); camera.near = near; camera.far = far; camera.updateProjectionMatrix(); controls.update(); fly = wasFly;
+    V.setTime(keep, sc, facts, res);
+    return url;
+  };
   // 공정 단계에 맞는 시점으로 옮긴다(view: 'site' 대지 전체, 'pit' 지하, 'bldg' 건물)
   V.focusPhase = function (view) { const Sim = root.BimSim; if (Sim && Sim.ready()) V.flyTo(Sim.focus(view)); };
   const clampN = (x, a, b) => Math.max(a, Math.min(b, x));
