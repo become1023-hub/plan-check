@@ -430,11 +430,12 @@
   async function surround(p, onProg) {
     const kc = 111320 * Math.cos(p.lat * Math.PI / 180), R = p.ring, n = R.length, near = [], voids = [], out = {};
     let asked = 0;
+    const FAN = [0, 12, -12, 24, -24, 36, -36, 48, -48];
     const llOf = (e, nn) => ({ lat: p.lat + nn / 111320, lng: p.lng + e / kc });
     const fetchAt = async (e, nn) => {
       const hit = near.find((q) => inAll(e, nn, q.rings)); if (hit) return hit;
       const void0 = voids.find((v) => Math.hypot(v[0] - e, v[1] - nn) < 4); if (void0) return { none: true };
-      if (++asked > 90) return null;
+      if (++asked > 160) return null;
       let j = null; try { j = await jsonp(dataUrl(llOf(e, nn), true)); } catch (er) { return null; }
       const r = j && j.response, f = r && r.status === 'OK' ? ((((r.result || {}).featureCollection || {}).features) || [])[0] : null;
       if (!f || !f.geometry) { if (r && r.status === 'NOT_FOUND') { voids.push([e, nn]); return { none: true }; } return null; }
@@ -470,15 +471,37 @@
       if (nb.none) { out[i] = { t: 'road', w: '', jimok: '', unsure: true }; continue; } // 필지 자료가 없는 땅: 도로·하천인 경우가 많다
       const kind = kindOfJimok(nb.jimok);
       if (kind !== 'road') { out[i] = { t: kind, w: '', jimok: nb.jimok, addr: nb.addr }; continue; }
-      // 도로 너비: 변의 1/4·1/2·3/4 지점에서 재어 가운데 값을 쓴다(교차로 쪽으로 길게 재이거나 좁은 자투리에 걸리는 것을 거른다)
+      // 도로 너비: 변의 1/4·1/2·3/4 지점마다 바깥으로 부채꼴(±48°)로 쏘아 가장 짧게 건너는 거리(= 도로에 직각인 너비)를 재고, 세 곳의 가운데 값을 쓴다
       const ws = [];
-      for (const k of (len > 6 ? [0.5, 0.25, 0.75] : [0.5])) { const P = [a[0] + dx * k, a[1] + dy * k], w = await roadWidth(P, d, off); if (isFinite(w) && w < 80) ws.push(w); }
+      for (const k of (len > 6 ? [0.5, 0.25, 0.75] : [0.5])) {
+        const P = [a[0] + dx * k, a[1] + dy * k]; let best = NaN;
+        for (const deg of FAN) {
+          const t = deg * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t), dd = [d[0] * c - d[1] * sn, d[0] * sn + d[1] * c];
+          const w = await roadWidth(P, dd, off);
+          if (!isFinite(w) || w >= 80) continue;
+          if (inRing(P[0] + dd[0] * (w + 0.6), P[1] + dd[1] * (w + 0.6), R)) continue; // 건너편이 다시 내 필지(오목한 모서리)면 버린다
+          if (!(w >= best)) best = w;
+        }
+        if (isFinite(best)) ws.push(best);
+      }
       ws.sort((x, y) => x - y);
       const w = ws.length === 3 ? ws[1] : ws.length ? ws[0] : NaN;
-      out[i] = { t: 'road', w: isFinite(w) ? String(Math.round(w * 10) / 10) : '', jimok: nb.jimok, addr: nb.addr, unsure: !isFinite(w) };
+      out[i] = { t: 'road', w: isFinite(w) ? String(Math.round(w * 10) / 10) : '', jimok: nb.jimok, addr: nb.addr, unsure: !isFinite(w), rp: nb.pnu || '', len, dir: Math.round(Math.atan2(d[0], d[1]) / (Math.PI / 4)) & 7 };
     }
     // 아주 짧은 변은 이웃 변을 따른다
-    for (let i = 0; i < n; i++) if (out[i] && out[i].skip) { const pv = out[(i + n - 1) % n], nx = out[(i + 1) % n], src = pv && !pv.skip ? pv : nx && !nx.skip ? nx : null; if (src) out[i] = Object.assign({}, src); }
+    for (let i = 0; i < n; i++) if (out[i] && out[i].skip) { const pv = out[(i + n - 1) % n], nx = out[(i + 1) % n], src = pv && !pv.skip ? pv : nx && !nx.skip ? nx : null; if (src) out[i] = Object.assign({}, src, { len: 0 }); }
+    // 같은 도로 필지를 같은 방위로 보는 긴 변들끼리는 너비가 같아야 한다 → 길이로 가중한 가운데 값에서 25% 넘게 벗어난 값은 그 값으로 바꾼다
+    const wmed = (list) => { const v = list.filter((q) => +q.w > 0).sort((x, y) => x.w - y.w); let tot = 0; for (const q of v) tot += q.len; let acc = 0; for (const q of v) { acc += q.len; if (acc >= tot / 2) return +q.w; } return NaN; };
+    const groups = {};
+    for (let i = 0; i < n; i++) { const q = out[i]; if (q && q.t === 'road' && q.len >= 4) (groups[q.rp + '|' + q.dir] = groups[q.rp + '|' + q.dir] || []).push(q); }
+    for (const k in groups) { const m = wmed(groups[k]); if (!isFinite(m)) continue; for (const q of groups[k]) if (!(+q.w > 0) || Math.abs(q.w - m) > m * 0.25) { q.w = String(m); q.unsure = false; } }
+    // 모서리를 딴 짧은 변(4 m 미만)은 교차로를 향해 재여 값이 튄다 → 가장 가까운 긴 도로 변의 너비를 따른다(양쪽이 같은 거리에 있으면 좁은 쪽)
+    for (let i = 0; i < n; i++) {
+      const q = out[i]; if (!q || q.t !== 'road' || q.len >= 4) continue;
+      let pick = null;
+      for (let k = 1; k < n && !pick; k++) { const c = [out[(i + k) % n], out[(i + n - k) % n]].filter((z) => z && z.t === 'road' && z.len >= 4 && +z.w > 0); if (c.length) pick = c.sort((x, y) => x.w - y.w)[0]; }
+      if (pick) { q.w = String(pick.w); q.unsure = false; }
+    }
     return out;
   }
   async function pickUse() {

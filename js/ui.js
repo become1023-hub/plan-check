@@ -435,21 +435,25 @@
     if (!g || !g.ok || g.src !== 'map' || !pc) { box.hidden = true; box.innerHTML = ''; return; }
     if (!aroundNote && !aroundBusy && m.around) aroundNote = m.around;
     const Z = st.zone, lim = st.lim, c = st.cap, E = g.E, roads = {};
-    for (const e of E) if (e.t === 'road') { const r = roads[e.dir] || (roads[e.dir] = { len: 0, w: 0 }); r.len += e.len; r.w = Math.max(r.w, e.w || 0); }
-    const rk = Object.keys(roads), open = E.filter((e) => e.t === 'open').length, dmin = Math.min.apply(null, E.map((e) => e.dmin));
+    for (const e of E) if (e.t === 'road') { const r = roads[e.dir] || (roads[e.dir] = { len: 0, w: 0, list: [] }); r.len += e.len; r.list.push(e); }
+    let front = 0; for (const d in roads) front += roads[d].len;
+    // 방위마다 길이로 가중한 가운데 너비. 모서리를 딴 짧은 변만 있는 방위(접한 길이의 8% 미만이면서 4 m 미만)는 적지 않는다
+    for (const d in roads) { const v = roads[d].list.filter((e) => e.w > 0).sort((x, y) => x.w - y.w); let tot = 0, acc = 0; for (const e of v) tot += e.len; for (const e of v) { acc += e.len; if (acc >= tot / 2) { roads[d].w = e.w; break; } } }
+    const rk = Object.keys(roads).filter((d) => roads[d].len >= 4 || roads[d].len >= front * 0.08).sort((x, y) => roads[y].len - roads[x].len), open = E.filter((e) => e.t === 'open').length, dmin = Math.min.apply(null, E.map((e) => e.dmin));
     const roadTxt = aroundBusy ? '필지 둘레를 읽는 중입니다…' : aroundNote && aroundNote.failed ? '필지 둘레를 읽지 못했습니다. 아래 대지 조건의 변 표에서 골라 주세요.' : rk.length ? rk.map((d) => esc(d) + '쪽 ' + (roads[d].w ? f1(roads[d].w) + ' m 도로' : '도로(너비 확인)') + '에 ' + f1(roads[d].len) + ' m').join(' · ') + (open ? ' · 공원·하천 등 공지에 접한 변 ' + open + '개' : '') : '접한 도로를 찾지 못했습니다. 아래 대지 조건의 변 표에서 골라 주세요.';
     const rows = [
       ['대지', esc(pc.addr || '') + (pc.jimok ? ' · 지목 ' + esc(pc.jimok) : '') + ' · ' + int(g.areaEff) + '㎡' + (g.excl > 0.05 ? ' (건축선 후퇴 ' + f1(g.excl) + '㎡ 제외)' : '')],
       ['용도지역', Z ? esc(Z.name || '') + (lim ? ' · 건폐율 ' + esc(String(lim.bcr)) + '% · 용적률 ' + esc(String(lim.far)) + '%' : '') : '읽는 중이거나 읽지 못했습니다. 아래 대지 조건에서 골라 주세요.'],
       ['접한 도로', roadTxt],
-      ['건물 놓기', '필지 가운데' + (g.thAuto != null ? (Math.abs(g.thAuto) >= 0.05 ? ' · 필지 방향에 맞춰 ' + (g.thAuto > 0 ? '반시계' : '시계') + ' 방향으로 ' + f1(Math.abs(g.thAuto)) + '° 돌려 놓음' : ' · 방향은 모델 그대로(필지와 나란함)') : '') + ' · 경계까지 가장 가까운 곳 ' + f1(Math.max(0, dmin)) + ' m' + (g.outPts ? ' · <b>대지 밖으로 나간 부분이 있습니다</b>' : '')],
+      ['건물 놓기', (g.spotMid === false ? '필지 안에서 경계까지 가장 여유 있는 자리' : '필지 가운데') + (m.bx || m.by ? '에서 옮김' : '') + (g.thAuto != null ? (Math.abs(g.thAuto) >= 0.05 ? ' · 필지 방향에 맞춰 ' + (g.thAuto > 0 ? '반시계' : '시계') + ' 방향으로 ' + f1(Math.abs(g.thAuto)) + '° 돌려 놓음' : ' · 방향은 모델 그대로(필지와 나란함)') : '') + ' · 경계까지 가장 가까운 곳 ' + f1(Math.max(0, dmin)) + ' m' + (g.outPts ? ' · <b>대지 밖으로 나간 부분이 있습니다</b>' : '')],
       c ? ['규모', '건축면적 ' + int(facts.fpA) + ' / ' + int(c.fp) + '㎡ · 지상 연면적 ' + int(facts.gfaA) + ' / ' + int(c.gfa) + '㎡' + (c.use && c.use.h != null ? ' · 높이 ' + f1(facts.H) + ' / ' + f1(c.Hcap) + ' m' : '')] : null
     ].filter(Boolean);
     const its = st.items.filter((x) => x.status === 'bad' || x.status === 'warn' || x.status === 'ok');
     const lab = { bad: '맞지 않음', warn: '확인', ok: '적합' };
     box.innerHTML = '<h4>이 필지로 읽은 대지 분석</h4><dl>' + rows.map((r) => '<div><dt>' + r[0] + '</dt><dd>' + r[1] + '</dd></div>').join('') + '</dl>' +
       (its.length ? '<ul>' + its.map((x) => '<li class="is-' + x.status + '"><i>' + lab[x.status] + '</i><b>' + esc(x.title) + '</b><span>' + esc(x.value || '') + '</span></li>').join('') + '</ul>' : '') +
-      '<p class="cap">필지 경계·면적·지목은 연속지적도, 용도지역·지구는 브이월드 자료에서 읽었습니다. ' + (aroundNote && aroundNote.roads ? '도로는 지목이 도로인 필지로 가렸고, 너비는 그 필지의 폭으로 어림했습니다(건축법의 도로인지, 실제 너비는 확인 필요). ' : '') + (aroundNote && aroundNote.open ? '공지로 본 변은 이웃 필지의 지목(' + esc(aroundNote.jimok || '') + ')만 보고 정했습니다. ' : '') + (aroundNote && aroundNote.unsure ? '둘레에서 읽지 못했거나 너비를 못 잰 변이 ' + (+aroundNote.unsure || 0) + '곳 있습니다. ' : '') + '지구단위계획 지침의 건폐율·용적률·높이와 가로구역별 최고높이는 이 자료에 없어 직접 확인해야 합니다. 값은 아래 쪽들에서 고칠 수 있습니다.</p>';
+      '<p class="cap">필지 경계·면적·지목은 연속지적도, 용도지역·지구는 브이월드 자료에서 읽었습니다. ' + (aroundNote && aroundNote.roads ? '도로는 지목이 도로인 필지로 가렸고, 너비는 그 필지의 폭으로 어림했습니다(건축법의 도로인지, 실제 너비는 확인 필요). ' : '') + (aroundNote && aroundNote.open ? '공지로 본 변은 이웃 필지의 지목(' + esc(aroundNote.jimok || '') + ')만 보고 정했습니다. ' : '') + (aroundNote && aroundNote.unsure ? '둘레에서 읽지 못했거나 너비를 못 잰 변이 ' + (+aroundNote.unsure || 0) + '곳 있습니다. ' : '') + '지구단위계획 지침의 건폐율·용적률·높이와 가로구역별 최고높이는 이 자료에 없어 직접 확인해야 합니다. 값은 아래 쪽들에서 고칠 수 있습니다.</p>' +
+      '<p class="cap">건물의 자리와 방향은 모델에 대지 정보가 없어 자동으로 놓은 것입니다(앞뒤가 뒤집혔을 수 있습니다). 지도에서 건물을 끌어 옮기거나 대지 조건에 정북 방향을 넣어 실제 배치에 맞추면, 띄울 거리와 일조 판정이 그에 따라 바뀝니다.</p>';
     box.hidden = false;
   }
   function renderEdges(g) {

@@ -348,8 +348,23 @@
     if (Math.abs(a) < 1e-9) { let sx = 0, sy = 0; for (const p of P) { sx += p[0]; sy += p[1]; } return [sx / P.length, sy / P.length]; }
     return [cx / (3 * a), cy / (3 * a)];
   }
-  // 건물 윤곽을 필지에 맞춰 돌릴 각도(도, 반시계). 둘의 주된 변 방향을 나란히 하고, 90°씩 돌린 네 가지 가운데 필지 안에 가장 여유 있게 드는 것을 고른다
-  function fitTheta(hull, ring) {
+  // 닫힌 고리에서 거의 일직선인 꼭짓점을 덜어 낸다(자리 찾기를 빠르게)
+  function thinRing(R, tol) {
+    let P = R.slice();
+    for (let pass = 0; pass < 6 && P.length > 8; pass++) {
+      const out = []; let cut = false;
+      for (let i = 0; i < P.length; i++) { const a = out.length ? out[out.length - 1] : P[P.length - 1], b = P[i], c = P[(i + 1) % P.length]; if (P.length - (i - out.length) > 8 && segDist(b, a, c) < tol) { cut = true; continue; } out.push(b); }
+      P = out; if (!cut) break;
+    }
+    return P;
+  }
+  // 필지 안에 건물을 놓을 자리와 방향. hull = 건물 외곽(모델 좌표), ring = 필지(동·북 m), fixedDeg = 정해진 방향(도, 반시계; 없으면 찾는다)
+  // 점수 = 건물 꼭짓점에서 필지 경계까지 가장 가까운 거리(밖이면 음수). 방향은 건물과 필지의 주된 변을 나란히 한 뒤 90° 단위 네 가지 가운데 고른다.
+  // 무게중심에 놓아도 가장 좋은 자리와 0.3 m 안쪽으로 같으면 무게중심을 쓴다(네모난 필지에서는 가운데).
+  const spotMemo = new Map();
+  function placeIn(hull, ring, fixedDeg) {
+    const key = hull.length + ':' + hull.map((q) => Math.round(q[0] * 10) + ',' + Math.round(q[1] * 10)).join(';') + '|' + ring.length + ':' + ring.map((q) => Math.round(q[0] * 10) + ',' + Math.round(q[1] * 10)).join(';') + '|' + fixedDeg;
+    if (spotMemo.has(key)) return spotMemo.get(key);
     const mainDir = (P) => {
       const bins = new Float64Array(90), segs = [];
       for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); if (l < 1e-6) continue; const ang = (((Math.atan2(dy, dx) * 180 / Math.PI) % 90) + 90) % 90, k = Math.round(ang) % 90; bins[k] += l; bins[(k + 1) % 90] += l * 0.5; bins[(k + 89) % 90] += l * 0.5; segs.push([ang, l]); }
@@ -357,17 +372,42 @@
       let sx = 0, sw = 0; for (const q of segs) { const d = (((q[0] - bk + 45) % 90) + 90) % 90 - 45; if (Math.abs(d) <= 2.5) { sx += d * q[1]; sw += q[1]; } }
       return bk + (sw ? sx / sw : 0);
     };
-    const base = (((mainDir(ring) - mainDir(hull) + 45) % 90) + 90) % 90 - 45, C = centroidOf(ring);
-    const score = (deg) => {
-      const t = deg * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t), R = hull.map((p) => [p[0] * c - p[1] * sn, p[0] * sn + p[1] * c]);
-      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const p of R) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-      let m = Infinity;
-      for (const p of R) { const q = [p[0] - (x0 + x1) / 2 + C[0], p[1] - (y0 + y1) / 2 + C[1]]; let d = Infinity; for (let i = 0; i < ring.length; i++) d = Math.min(d, segDist(q, ring[i], ring[(i + 1) % ring.length])); const sd = inside(q, ring) ? d : -d; if (sd < m) m = sd; }
-      return m;
+    let R = ring; for (const tol of [0.15, 0.3, 0.6, 1.2]) { if (R.length <= 60) break; R = thinRing(ring, tol); }
+    const C = centroidOf(ring);
+    let rx0 = Infinity, rx1 = -Infinity, ry0 = Infinity, ry1 = -Infinity; for (const q of R) { if (q[0] < rx0) rx0 = q[0]; if (q[0] > rx1) rx1 = q[0]; if (q[1] < ry0) ry0 = q[1]; if (q[1] > ry1) ry1 = q[1]; }
+    const tryDeg = (deg) => {
+      const t = deg * Math.PI / 180, c = Math.cos(t), sn = Math.sin(t); let H = hull.map((q) => [q[0] * c - q[1] * sn, q[0] * sn + q[1] * c]);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const q of H) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+      H = H.map((q) => [q[0] - (x0 + x1) / 2, q[1] - (y0 + y1) / 2]); // 상자 가운데를 원점으로
+      const score = (sx, sy, floor) => {
+        let m = Infinity;
+        for (const h of H) { const q = [h[0] + sx, h[1] + sy]; let d = Infinity; for (let i = 0; i < R.length; i++) { const v = segDist(q, R[i], R[(i + 1) % R.length]); if (v < d) d = v; } const sd = inside(q, R) ? d : -d; if (sd < m) { m = sd; if (m < floor) return m; } }
+        if (m > 0) for (const v of R) { const q = [v[0] - sx, v[1] - sy]; if (inside(q, H)) { let d = Infinity; for (let i = 0; i < H.length; i++) { const w = segDist(q, H[i], H[(i + 1) % H.length]); if (w < d) d = w; } if (-d < m) m = -d; } } // 필지의 꼭짓점이 건물 안으로 파고든 경우
+        return m;
+      };
+      const sc0 = score(C[0], C[1], -Infinity);
+      const step = Math.max(0.75, Math.sqrt((rx1 - rx0) * (ry1 - ry0)) / 45);
+      let best = sc0, bx = C[0], by = C[1], bd = 0;
+      for (let y = ry0; y <= ry1; y += step) for (let x = rx0; x <= rx1; x += step) {
+        const v = score(x, y, best - 0.3); if (v < best - 0.3) continue;
+        const d = Math.hypot(x - C[0], y - C[1]);
+        if (v > best + 0.3 || (v >= best - 0.3 && d < bd - 1e-9 && v >= best - 0.05) || (v > best && d <= bd + step)) { if (v > best || d < bd) { best = Math.max(best, v); bx = x; by = y; bd = d; } }
+      }
+      let cur = score(bx, by, -Infinity);
+      for (let st = step / 4; st > 0.04; st /= 4) for (let it = 0; it < 12; it++) { let moved = false; for (const [dx, dy] of [[st, 0], [-st, 0], [0, st], [0, -st], [st, st], [st, -st], [-st, st], [-st, -st]]) { const v = score(bx + dx, by + dy, cur); if (v > cur + 1e-6) { cur = v; bx += dx; by += dy; moved = true; } } if (!moved) break; }
+      if (sc0 >= cur - 0.3) return { deg, spot: [C[0], C[1]], score: sc0, mid: true };
+      return { deg, spot: [Math.round(bx * 100) / 100, Math.round(by * 100) / 100], score: cur, mid: false };
     };
-    let best = base, bs = -Infinity;
-    for (const k of [0, 1, -1, 2]) { const deg = base + 90 * k, sc = score(deg); if (sc > bs + 0.25) { bs = sc; best = deg; } }
-    return Math.round(best * 10) / 10;
+    let out;
+    if (fixedDeg != null) out = Object.assign(tryDeg(fixedDeg), { free: false });
+    else {
+      const base = (((mainDir(R) - mainDir(hull) + 45) % 90) + 90) % 90 - 45;
+      for (const k of [0, 1, -1, 2]) { const r = tryDeg(Math.round((base + 90 * k) * 10) / 10); if (!out || r.score > out.score + 0.25) out = r; }
+      out.free = true;
+    }
+    if (spotMemo.size > 12) spotMemo.clear();
+    spotMemo.set(key, out);
+    return out;
   }
 
   function geometry(f, L, U, Z, tot) {
@@ -376,7 +416,8 @@
     const pc = L.siteMode === 'map' && L.map && L.map.parcel && L.map.parcel.ring && L.map.parcel.ring.length >= 3 ? L.map.parcel : null;
     const northSet = L.north !== '' && L.north != null && isFinite(parseFloat(L.north));
     // 지도에서 고른 필지는 정북이 위다. 정북 방향을 넣지 않았고 파일에도 없으면 건물을 필지의 방향에 맞춰 놓는다(넣으면 그 값이 먼저)
-    const thAuto = pc && !northSet && !f.northModel ? fitTheta(plan.all, pc.ring) : null;
+    const fit = pc ? placeIn(plan.all, pc.ring, northSet ? parseFloat(L.north) : f.northModel ? f.northModel : null) : null;
+    const thAuto = fit && fit.free ? fit.deg : null;
     const th = (northSet ? parseFloat(L.north) : thAuto != null ? thAuto : (f.northModel || 0)) * Math.PI / 180;
     const ct = Math.cos(th), st = Math.sin(th);
     const T = (p) => [p[0] * ct - p[1] * st, p[0] * st + p[1] * ct];
@@ -392,10 +433,10 @@
     let poly = null, src = '';
     const raw = f.siteRaw;
     if (pc) {
-      // 지도에서 고른 필지: 필지 좌표는 정북이 위인 실제 치수(m). 건물 외곽 상자의 가운데를 필지의 무게중심에 놓고, 지도에서 건물을 옮긴 만큼(bx, by) 어긋나게 둔다
+      // 지도에서 고른 필지: 필지 좌표는 정북이 위인 실제 치수(m). 건물 외곽 상자의 가운데를 필지 안에서 찾은 자리(placeIn)에 놓고, 지도에서 건물을 옮긴 만큼(bx, by) 어긋나게 둔다
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
       for (const p of bld) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-      const C = centroidOf(pc.ring), cx = (x0 + x1) / 2 - C[0] - (num(L.map.bx) || 0), cy = (y0 + y1) / 2 - C[1] - (num(L.map.by) || 0);
+      const C = fit.spot, cx = (x0 + x1) / 2 - C[0] - (num(L.map.bx) || 0), cy = (y0 + y1) / 2 - C[1] - (num(L.map.by) || 0);
       poly = pc.ring.map((p) => [cx + (+p[0] || 0), cy + (+p[1] || 0)]); src = 'map';
     } else if (L.siteMode !== 'rect' && raw && raw.poly && raw.poly.length >= 3) { poly = raw.poly.map(T); src = raw.src; }
     else if (num(L.rectW) && num(L.rectD)) {
@@ -523,7 +564,7 @@
       cells++;
     }
     const lineP = offsetPoly(poly, E.map((e) => e.widen)), buildP = offsetPoly(poly, E.map((e) => e.req));
-    return { ok: true, src, th, thAuto, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, so, sbRoad, sbLot,
+    return { ok: true, src, th, thAuto, spotMid: fit ? fit.mid : null, poly, E, cuts, bld, bldPolys, approxPlan, floors, sig, areaPoly, areaIn, areaBase, areaEff, excl, outPts, caps, Hcap, sunOn, sun, sf, so, sbRoad, sbLot,
       grid: { x0, y0, cs, nx, ny, h: gh }, buildArea: cells * cs * cs, lineP, buildP, inv, raw: raw || null, sunReq };
   }
 
