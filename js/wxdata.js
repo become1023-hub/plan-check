@@ -208,15 +208,15 @@
   // 한 달의 달력: 날수, 토·일 수, 평일에 걸린 공휴일 수
   function calendar(y, m) {
     const D = dim(y, m), H = holidays(y);
-    let wk = 0, hol = 0, sun = 0, gov = 0; const names = [];
+    let wk = 0, hol = 0, sun = 0, gov = 0; const names = [], gnames = [];
     for (let d = 1; d <= D; d++) {
       const w = dow(y, m, d), hn = H.get(m + '-' + d);
       if (w === 0) sun++;
-      if (hn && w !== 0 && hn !== '근로자의 날') gov++;      // 관공서 공휴일(일요일과 겹치지 않는 날). 가이드라인 부록 1의 '법정 공휴일수' = sun + gov
+      if (hn && w !== 0 && hn !== '근로자의 날') { gov++; gnames.push(d + '일 ' + hn); }      // 관공서 공휴일(일요일과 겹치지 않는 날). 가이드라인 부록 1의 '법정 공휴일수' = sun + gov
       if (w === 0 || w === 6) wk++;
       else if (hn) { hol++; names.push(d + '일 ' + hn); }
     }
-    return { D, wk, hol, sun, gov, names, exact: !!LUNAR[y] };
+    return { D, wk, hol, sun, gov, names, gnames, exact: !!LUNAR[y] };
   }
 
   // 공종군별로 작업을 막는 기상 조건: 가이드라인 본문 '비작업일수 산정을 위한 기상조건 적용 기준 설정(예시)'
@@ -231,11 +231,12 @@
   };
   const LABEL = { rain3: '비(일 3 mm 이상)', rain5: '비(일 5 mm 이상)', heat: '폭염(체감 33℃ 이상)', cold: '추위(일최고 0℃ 이하)', snow: '눈(신적설 5 cm 이상)', wind: '강풍(순간 15 m/s 이상)' };
   const mcache = {};
-  // 달력을 세는 방식. 'week5': 토·일과 공휴일을 모두 쉰다(이 앱의 기본, 주 5일) / 'guide': 가이드라인 방식 — 일요일과 관공서 공휴일만 세고,
-  // 한 달 비작업일이 8일(주 40시간 근무)보다 적으면 8일로 한다
-  let MODE = 'week5';
+  // 달력을 세는 방식. 'guide'(기본): 가이드라인 방식 — 일요일과 관공서 공휴일(부록 1의 법정 공휴일)만 세고, 한 달 비작업일이
+  // 8일(주 40시간 근무)보다 적으면 8일로 한다 / 'week5': 토·일과 공휴일(근로자의 날 포함)을 모두 쉰다
+  let MODE = 'guide';
   function setMode(m) { MODE = m === 'guide' ? 'guide' : 'week5'; for (const k of Object.keys(mcache)) delete mcache[k]; return MODE; }
-  // 한 달의 비작업일: A 기상(조건별 일수의 합, 가이드라인 예시와 같은 방식), B 토·일+공휴일, C 중복(A×B÷달력일수, 반올림), N = A + B − C
+  // 한 달의 비작업일: A 기상(조건별 일수의 합, 가이드라인 예시와 같은 방식), B 일요일+공휴일, C 중복(A×B÷달력일수, 반올림),
+  // F 주 40시간 하한(8일)까지 채우는 날, N = A + B − C + F. 돌려주는 wk·hol은 방식에 따라 일요일·공휴일 또는 토·일·평일 공휴일
   function month(p, y, m, cls) {
     const k = p.id + '|' + y + '|' + m + '|' + cls;
     if (mcache[k]) return mcache[k];
@@ -245,10 +246,11 @@
     for (const e of CLS[cls] || []) { el[e] = d[e][m]; A += d[e][m]; }
     A = Math.min(cal.D, Math.round(A * 10) / 10);
     const guide = MODE === 'guide';
-    const B = guide ? cal.sun + cal.gov : cal.wk + cal.hol;
+    const wk = guide ? cal.sun : cal.wk, hol = guide ? cal.gov : cal.hol, B = wk + hol;
     const C = Math.min(A, Math.round(A * B / cal.D));
-    const N = Math.min(cal.D - 1, guide ? Math.max(8, A + B - C) : A + B - C);
-    return (mcache[k] = { y, m, D: cal.D, wk: cal.wk, hol: cal.hol, names: cal.names, el, A, B, C, N, w: (cal.D - N) / cal.D, avg5: d.avg5[m], exact: cal.exact });
+    const F = guide ? Math.max(0, Math.round((8 - (A + B - C)) * 10) / 10) : 0;
+    const N = Math.min(cal.D - 1, A + B - C + F);
+    return (mcache[k] = { y, m, D: cal.D, wk, hol, names: guide ? cal.gnames : cal.names, el, A, B, C, F, N, w: (cal.D - N) / cal.D, avg5: d.avg5[m], exact: cal.exact, mode: MODE });
   }
 
   const api = { STN, pick, month, calendar, holidays, decode, CLS, LABEL, ASOF, near, setMode, mode: () => MODE };

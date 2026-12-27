@@ -30,7 +30,7 @@
   const DEFAULTS = {
     use: 'office', system: 'rcframe', envelope: 'metal', grade: 'std', site: 'city', soil: 'normal',
     adjacent: false, water: false, start: '2027-03',
-    rFix: 6, rMon: 0.26, rOH: 11, rCont: 7, rEsc: 4, adj: 0, vat: false, fee: false, region: 'none',
+    rFix: 6, rMon: 0.28, rOH: 11, rCont: 7, rEsc: 4, adj: 0, vat: false, fee: false, region: 'none',
     catMap: {}, ov: {}, methods: {}, law: Object.assign({}, LW.DEFAULTS, ST.DEFAULTS)
   };
 
@@ -348,7 +348,7 @@
   // ───────────────────────── 공정 ─────────────────────────
   // 틀: 국토교통부 「공공 건설공사의 공사기간 산정기준」(고시 제2024-1021호, 2025. 1. 6. 시행)
   //     공사기간 = 준비기간 + 작업일수 + 비작업일수 + 정리기간 (제6조)
-  //     비작업일수 = 기상(A) + 토·일과 공휴일(B) − 겹치는 날(A × B ÷ 달력일수) (제8조, 가이드라인). 주 5일 근무
+  //     비작업일수 = 기상(A) + 일요일과 공휴일(B) − 겹치는 날(A × B ÷ 달력일수), 한 달 8일(주 40시간 근무)보다 적으면 8일 (제8조, 가이드라인)
   //     기상(A): 2026년 가이드라인 본문의 적용 기준 예시와 부록 3의 지역별 일수(wxdata.js)
   //     작업일수 = 수량 ÷ 하루 작업량, 또는 층당 일수 같은 실적값 (제11조)
   const DAY = 30.44;
@@ -402,7 +402,7 @@
     function acct(t0, t1, cls) {
       for (let t = t0, g = 0; t < t1 - 1e-6 && g++ < 2000;) {
         const mi = Math.floor(t / DAY + 1e-9), e = Math.min(t1, (mi + 1) * DAY), M = mon(mi, cls);
-        tot.hol += (e - t) * M.B / M.D; tot.wthr += (e - t) * (M.A - M.C) / M.D; t = e;
+        tot.hol += (e - t) * (M.B + (M.F || 0)) / M.D; tot.wthr += (e - t) * (M.A - M.C) / M.D; t = e;
       }
     }
     // 작업일수 work를 달력 날짜로 옮긴다. rate(M)는 그 달의 능률(1 보통, 0 중지)
@@ -412,7 +412,7 @@
         const mi = Math.floor(t / DAY + 1e-9), mEnd = (mi + 1) * DAY, M = mon(mi, cls);
         const k = rate ? rate(M) : 1, w = M.w * k;
         const use1 = w > 0 ? Math.min(mEnd - t, left / w) : mEnd - t;
-        if (crit) { tot.hol += use1 * M.B / M.D; tot.wthr += use1 * (M.A - M.C) / M.D; tot.winter += use1 * M.w * (1 - k); }
+        if (crit) { tot.hol += use1 * (M.B + (M.F || 0)) / M.D; tot.wthr += use1 * (M.A - M.C) / M.D; tot.winter += use1 * M.w * (1 - k); }
         left -= use1 * w; t += use1;
       }
       return t;
@@ -577,7 +577,7 @@
     const critCls = (day) => (day < prep.end ? 'prep' : day < supStart ? 'earth' : day < frame.end ? 'frame' : day < comm.end ? 'in' : 'close');
     for (let mi = 0; mi * DAY < total; mi++) {
       const c = critCls((mi + 0.5) * DAY), M = mon(mi, c === 'prep' || c === 'close' ? 'in' : c);
-      cal.push({ y: M.y, m: M.m, cls: c, D: M.D, wk: M.wk, hol: M.hol, names: M.names, A: M.A, C: M.C, N: M.N, el: M.el, avg5: M.avg5, exact: M.exact });
+      cal.push({ y: M.y, m: M.m, cls: c, D: M.D, wk: M.wk, hol: M.hol, names: M.names, A: M.A, C: M.C, F: M.F || 0, N: M.N, el: M.el, avg5: M.avg5, exact: M.exact });
     }
     const coldM = [10, 11, 12, 1, 2, 3, 4].filter((m) => WX.decode(wx.st).avg5[m] >= 15);
     const coldLabel = coldM.length ? (coldM.length > 1 ? coldM[0] + '~' + coldM[coldM.length - 1] + '월' : coldM[0] + '월') : '겨울';

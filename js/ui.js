@@ -97,8 +97,8 @@
     S.law = Object.assign({}, LW.DEFAULTS, ST.DEFAULTS, S.law || {});
     if (!S.methods || typeof S.methods !== 'object') S.methods = {};
     // 간접비 요율과 물가상승률의 기본값을 실적 자료에 맞춰 바꿨으므로, 예전에 저장된 값은 한 번 새 기본값으로 되돌린다
-    // 요율 기본값이 바뀌면 저장된 옛 기본값을 새 값으로 옮긴다. 3: 공사 기간이 가이드라인 기준으로 길어져 현장관리비를 월 0.3% → 0.26%로 다시 맞춤(직접 바꾼 값은 그대로)
-    if (S.ratesV !== 3) { if (S.ratesV !== 2) { for (const k of ['rFix', 'rMon', 'rOH', 'rEsc']) S[k] = A.DEFAULTS[k]; } else if (S.rMon === 0.3) S.rMon = A.DEFAULTS.rMon; S.ratesV = 3; }
+    // 요율 기본값이 바뀌면 저장된 옛 기본값을 새 값으로 옮긴다. 공사 기간 계산을 2026년 가이드라인에 맞추면서 현장관리비 기본값을 월 0.3% → 0.26%(3) → 0.28%(4)로 다시 맞춤. 직접 바꾼 값은 그대로 둔다
+    if (S.ratesV !== 4) { if (S.ratesV !== 2 && S.ratesV !== 3) { for (const k of ['rFix', 'rMon', 'rOH', 'rEsc']) S[k] = A.DEFAULTS[k]; } else if (S.rMon === 0.3 || S.rMon === 0.26) S.rMon = A.DEFAULTS.rMon; S.ratesV = 4; }
     document.querySelectorAll('[data-law]').forEach((el) => { const v = S.law[el.dataset.law]; if (el.type === 'checkbox') el.checked = !!v; else el.value = v == null ? '' : v; });
     lawVis();
   }
@@ -522,7 +522,7 @@
 
   // ───────── 05 시공·공정 ─────────
   const PART = [['prep', '준비기간', '가설 사무실·울타리, 측량, 자재·장비 조달. 비작업일을 따로 더하지 않음'], ['work', '작업일수', '실제로 일하는 날. 수량 ÷ 하루 작업량, 층당 골조 일수'],
-    ['hol', '토·일·공휴일', '주 5일 근무와 그 해의 공휴일(대체공휴일 포함)'], ['wthr', '기상 비작업일', '비·폭염·한파·눈·강풍으로 못 하는 날. 공휴일과 겹치는 날은 뺌'],
+    ['hol', '일요일·공휴일', '일요일과 그 해의 공휴일(대체공휴일 포함). 기상까지 더해도 한 달에 8일(주 40시간 근무)이 안 되면 8일까지 채움'], ['wthr', '기상 비작업일', '비·더위·추위·눈·강풍으로 못 하는 날. 공휴일과 겹치는 날은 뺌'],
     ['winter', '겨울철 능률 저하', '한중 콘크리트 보양으로 늦어지거나 멈춘 날'], ['close', '정리기간', '준공검사 준비, 인수, 청소. 비작업일을 따로 더하지 않음']];
   const days = (x) => (x > 0 ? '+' : x < 0 ? '−' : '±') + Math.abs(Math.round(x)) + '일';
   const dwon = (x) => (Math.abs(x) < 50 ? '±0' : (x > 0 ? '+' : '−') + won(Math.abs(x)));
@@ -560,7 +560,7 @@
     const how = { map: '지도에서 고른 위치에서 가장 가까운 관측 지점(' + f1(sc.wx.km) + ' km)', name: '고른 지역과 이름이 같은 관측 지점', sido: '고른 시·도의 대표 관측 지점', default: '지역을 고르지 않아 서울 기준' }[sc.wx.how];
     const rows = PART.filter((x) => p[x[0]] > 0.5).map((x) => '<tr><th scope="row"><i class="sw" style="background:' + C.PARTC[x[0]] + '"></i>' + x[1] + '<div class="sub">' + x[2] + '</div></th><td class="num">' + int(p[x[0]]) + '일</td><td class="num">' + f1(p[x[0]] / sc.total * 100) + '%</td></tr>').join('');
     const bench = sc.bench ? '국토교통부 가이드라인 부록 5의 실적 기반 산식(' + esc(sc.bench.kind) + ' 식, ' + (sc.bench.kind === '기타 건축물' ? '총공사비·층수·연면적을' : sc.bench.kind === '공동주택' ? '총공사비와 지상 층수를' : '총공사비를') + ' 넣어 계산)으로는 약 ' + f1(sc.bench.months) + '개월이고, 준비·정리기간을 더하면 약 ' + f1(sc.bench.full) + '개월입니다. 가이드라인은 따로 계산한 기간이 이 값에서 ±20%를 벗어나면 계산을 다시 살펴보라고 합니다. 이 계획안은 ' + (sc.bench.dev >= 0 ? '+' : '−') + Math.abs(Math.round(sc.bench.dev * 100)) + '%' + (Math.abs(sc.bench.dev) > 0.2 ? '로 그 범위 밖입니다(층수·지하 깊이·공법이 식의 평균적인 건물과 다르면 벌어집니다)' : '로 그 범위 안입니다') + '. 조달청이 관리한 공공 건축 110건의 실제 공사 기간은 \'기타 건축물\' 식의 평균 69%였습니다(논문).' + (sc.bench.pub ? ' 조달청이 2015~2025년에 발주한 공공 건축물 1,223건의 계약 공사일수를 연면적·층수로 회귀한 식으로는 약 ' + f1(sc.bench.pub) + '개월입니다(발주할 때 정한 기간이며 실제 걸린 기간은 아닙니다).' : '') : '';
-    const calRows = sc.cal.map((c) => '<tr><th scope="row">' + c.y + '.' + String(c.m).padStart(2, '0') + '</th><td>' + C.PHASE[c.cls] + '</td><td class="num">' + c.wk + '</td><td class="num">' + c.hol + '</td><td class="num">' + f1(c.A) + '</td><td class="num">' + c.C + '</td><td class="num">' + (c.cls === 'prep' || c.cls === 'close' ? '—' : f1(c.N)) + '</td><td>' + esc(c.names.join(', ')) + '</td></tr>').join('');
+    const calRows = sc.cal.map((c) => '<tr><th scope="row">' + c.y + '.' + String(c.m).padStart(2, '0') + '</th><td style="white-space:nowrap">' + C.PHASE[c.cls] + '</td><td class="num">' + c.wk + '</td><td class="num">' + c.hol + '</td><td class="num">' + f1(c.A) + '</td><td class="num">' + c.C + '</td><td class="num">' + (c.F > 0 && c.cls !== 'prep' && c.cls !== 'close' ? f1(c.F) : '') + '</td><td class="num">' + (c.cls === 'prep' || c.cls === 'close' ? '—' : f1(c.N)) + '</td><td>' + esc(c.names.join(', ')) + '</td></tr>').join('');
     $('tab-build').innerHTML =
       '<p class="lead">' + leadFor(res.bd, ['시공하기', '시공할', '시공에']) + '</p>' +
       '<div class="tiles">' +
@@ -573,7 +573,7 @@
       '<p class="cap">국토교통부 「공공 건설공사의 공사기간 산정기준」의 틀(준비기간 + 작업일수 + 비작업일수 + 정리기간)로 계산했습니다. 빠른 경우와 늦은 경우는 층당 골조 작업일수만 바꿔 본 값입니다. ' + bench + '</p></div>' +
       '<div class="card"><h4>달마다 일하지 못하는 날</h4>' + C.nonwork(sc) +
       '<p class="cap">' + esc(sc.wx.name) + ' 지점의 최근 10년(2015~2024) 월평균 일수입니다(국토교통부 가이드라인 부록 3' + (sc.wx.ref ? ', 부록에 이 도시가 없어 가장 가까운 ' + esc(sc.wx.ref) + ' 지점 값' : '') + '). ' + how + '. 그 달의 주된 공종에 따라 세는 기상이 다릅니다: 토공·기초·외장은 비 5 mm 이상·일최고 0℃ 이하·눈 5 cm 이상·순간풍속 15 m/s 이상인 날, 골조(콘크리트)는 비 3 mm 이상과 체감온도 33℃ 이상인 날까지 셉니다. 실내 마감은 기상의 영향을 받지 않는 것으로 보았습니다. 준비기간과 정리기간에는 비작업일을 따로 더하지 않습니다.</p>' +
-      '<details class="fold" style="margin-top:10px"><summary>달별 표로 보기</summary><div class="tblwrap" style="border:0;max-height:300px;overflow:auto"><table class="tbl"><thead><tr><th>월</th><th>주된 공종</th><th class="num">토·일</th><th class="num">평일 공휴일</th><th class="num">기상</th><th class="num">겹침</th><th class="num">비작업일</th><th>공휴일</th></tr></thead><tbody>' + calRows + '</tbody></table></div></details></div>' +
+      '<details class="fold" style="margin-top:10px"><summary>달별 표로 보기</summary><div class="tblwrap" style="border:0;max-height:300px;overflow:auto"><table class="tbl"><thead><tr><th>월</th><th>주된 공종</th><th class="num">일요일</th><th class="num">공휴일</th><th class="num">기상</th><th class="num">겹침</th><th class="num">8일까지 보충</th><th class="num">비작업일</th><th>그 달의 공휴일</th></tr></thead><tbody>' + calRows + '</tbody></table></div></details></div>' +
       methodCards() +
       '<div class="card"><h4>공정표</h4>' + C.gantt(sc) + '<p class="cap">왼쪽 3D 화면 아래의 재생 단추를 누르면 이 순서대로 건물이 올라갑니다. 세로선이 현재 시점입니다. 막대 길이는 비작업일을 포함한 달력 기준입니다.</p></div>' +
       checkCards(res.bd) + buildBasis();
@@ -589,7 +589,8 @@
         '「2026년 적정 공사기간 확보를 위한 가이드라인」(국토교통부, 2026. 1.)의 준비기간: 공동주택 예시 45일, 택지가 아니어서 지장물·현장 여건이 불확실한 곳 60일, 1·2종 시설물이 아닌 공사 30일(참조), 많아야 90일. 이 계획안은 ' + sc.prepBase + '일' + (sc.prepDays !== sc.prepBase ? '에 측량 방식 가감을 더해 ' + sc.prepDays + '일' : ''),
         '같은 가이드라인의 공동주택 표준공정(작업일수): 가시설·터파기 47일(굴착 깊이 7 m, 흙막이 연장 120 m), 파일기초 14일에 지지력 시험 11일, 직접기초 15일, 지하 골조는 한 번 타설에 18일(층고 4.5 m 이상이면 벽 1단 12일 추가), 지상 골조는 시스템 거푸집을 처음 짜는 층 19일·일반층 8일(라멘조 +1일, 입면이 바뀌는 층 +2일, 필로티 +14일), 마감 1단계 23일(5개 층)·2단계 52일(10개 층)·3단계 35일(5개 층)',
         '같은 가이드라인 부록 4의 1일 작업량(1개 작업조): 터파기 굴삭기 1.0㎥ 1대 514㎥/일(흙막이 같은 지장물이 있으면 380㎥/일), H형강 말뚝 천공 27본/일, PHC 말뚝 15본/일. 승강기 설치 적정공기는 층수·대수·속도에 따라 90~265일(한국승강기공사협회 표)' + (sc.elevDays ? ' — 이 계획안 ' + sc.elevDays + '일' : ''),
-        '공휴일: 「관공서의 공휴일에 관한 규정」의 공휴일과 대체공휴일, 그리고 근로자의 날(5월 1일). 선거일과 임시공휴일은 넣지 않았습니다',
+        '쉬는 날을 세는 방식(가이드라인 제2장): 일요일·공휴일 + 기상 비작업일 − 겹치는 날. 이렇게 센 날이 한 달에 8일(주 40시간 근무)보다 적으면 8일로 합니다. 토요일을 따로 쉬는 날로 세지 않으므로, 비로 쉰 주에는 토요일에 일하는 셈입니다',
+        '공휴일: 「관공서의 공휴일에 관한 규정」의 공휴일과 대체공휴일. 달마다 센 수가 가이드라인 부록 1의 법정 공휴일수(2026~2035년)와 같습니다. 근로자의 날, 선거일, 임시공휴일은 넣지 않았습니다',
         '한중 콘크리트: 하루 평균 기온 4℃ 이하가 예상될 때 적용(콘크리트 표준시방서). 평년값의 "5℃ 미만 일수"가 보름 이상인 달로 가렸습니다(이 지역은 ' + esc(sc.coldLabel) + ')'
       ]) +
       '<h5 class="sub-h">자료에서 가져온 것</h5>' + li([
@@ -639,7 +640,7 @@
       '<h5 class="sub-h">단가를 맞춘 자료</h5>' + li([
         '조달청 「공공건축물공사비정보」(공공데이터포털, 2026년 8월판): 2015~2025년 발주 1,226건의 총공사비·공종별 금액·공사일수. 유형·연도·지역·규모·구조를 함께 넣은 회귀로 연도 지수와 지역 차이를 구했습니다',
         '청사·학교·도서관·체육시설·전시시설·연구소·의료시설·공장 8개 유형은 비슷한 규모의 건물을 모델로 계산했을 때 실적 중앙값의 0.95~1.07배가 되도록 용도별 마감·설비 단가를 맞췄습니다',
-        '간접비: 실적에서 총공사비 ÷ (직접공사비 + 관급자재) = 1.36~1.38(부가세 포함), 부가세를 빼면 약 1.25입니다. 여기에 맞춰 가설·공통비 6%, 현장관리비 월 ' + A.DEFAULTS.rMon + '%, 일반관리비·이윤 11%를 기본값으로 잡았습니다(현장관리비는 공사 기간을 2026년 가이드라인 기준으로 다시 계산하면서 0.3%에서 낮춰, 실적 공사비와의 비율을 그대로 맞췄습니다). 예비비 7%는 계획 단계의 불확실성 몫으로 따로 더합니다',
+        '간접비: 실적에서 총공사비 ÷ (직접공사비 + 관급자재) = 1.36~1.38(부가세 포함), 부가세를 빼면 약 1.25입니다. 여기에 맞춰 가설·공통비 6%, 현장관리비 월 ' + A.DEFAULTS.rMon + '%, 일반관리비·이윤 11%를 기본값으로 잡았습니다(현장관리비는 공사 기간을 2026년 가이드라인 기준으로 다시 계산하면서 0.3%에서 조정해, 실적 공사비와의 비율을 그대로 맞췄습니다). 예비비 7%는 계획 단계의 불확실성 몫으로 따로 더합니다',
         '규모: 실적에서 연면적이 2배면 ㎡당 공사비가 약 6% 낮았습니다. 이 계획안에는 ' + (co.ref.scaleF >= 1 ? '+' : '') + f1((co.ref.scaleF - 1) * 100) + '%를 적용했습니다',
         '흙막이: 실적의 흙막이 직접비(벽면적당 지하 1층 38만원, 2층 64만원, 3층 이상 79만원)에 맞춰 벽 종류별 단가와 버팀 1단당 단가를 잡았습니다',
         '구조 형식: 기본형건축비 고시의 구조 가산(벽식 대비 라멘·무량판 5%, SRC 10%, 철골 16%, 공동주택 기준)과 견줘 골조 단가의 순서를 맞췄습니다',
