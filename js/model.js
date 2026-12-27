@@ -432,7 +432,7 @@
       } else off = +off;
       const total = marks.reduce((a, mk) => a + mk[1], 0), sc0 = scoreOf(off);
       const dl = dw.levels.map((x) => ({ name: x.name, z: x.z, y: x.z + off, roof: !!x.roof, below: !!x.below })).sort((a, b) => a.y - b.y);
-      const outL = dl.map((x) => ({ y: x.y, area: 0, ys: 0, objs: [], r: null, dname: x.name, dz: x.z, droof: x.roof, dbelow: x.below, snapA: 0, snapY: null, lo: Infinity }));
+      const outL = dl.map((x) => ({ y: x.y, area: 0, ys: 0, objs: [], r: null, dname: x.name, dz: x.z, droof: x.roof, dbelow: x.below, snapA: 0, snapY: null, nearD: Infinity, nearY: null, lo: Infinity }));
       for (const c of rawLv) {
         // 그 판이 속한 층: 판보다 낮거나 1.2 m 안에 있는 도면 레벨 가운데 가장 높은 층(단차로 내려앉은 바닥은 아래층에 넣지 않고 그 층에 둔다)
         let bi = 0;
@@ -441,10 +441,11 @@
         o2.objs = o2.objs.concat(c.objs); o2.area = Math.max(o2.area, c.area) + 0.5 * Math.min(o2.area, c.area);
         o2.r = o2.r ? { u0: Math.min(o2.r.u0, c.r.u0), u1: Math.max(o2.r.u1, c.r.u1), v0: Math.min(o2.r.v0, c.r.v0), v1: Math.max(o2.r.v1, c.r.v1) } : { u0: c.r.u0, u1: c.r.u1, v0: c.r.v0, v1: c.r.v1 };
         if (bd <= 1.2 && c.area > o2.snapA) { o2.snapA = c.area; o2.snapY = c.y; }
+        if (bd <= 0.3 && bd < o2.nearD) { o2.nearD = bd; o2.nearY = c.y; }
         if (c.y < o2.lo) o2.lo = c.y;
       }
-      // 층 바닥 높이: 도면 레벨에서 1.2 m 안의 가장 넓은 판. 맨 아래층은 가장 낮은 판(그 층의 부재가 모두 들어오게)
-      outL.forEach((o2, i) => { o2.snapped = o2.snapY != null; o2.y = i === 0 && isFinite(o2.lo) ? Math.min(o2.lo, o2.snapY != null ? o2.snapY : o2.lo) : (o2.snapY != null ? o2.snapY : o2.y); if (!o2.r) o2.r = ext; });
+      // 층 바닥 높이: 도면 레벨과 0.3 m 안에서 맞는 판이 있으면 그 판, 없으면 1.2 m 안의 가장 넓은 판. 맨 아래층은 가장 낮은 판(그 층의 부재가 모두 들어오게)
+      outL.forEach((o2, i) => { if (o2.nearY != null) o2.snapY = o2.nearY; o2.snapped = o2.snapY != null; o2.y = i === 0 && isFinite(o2.lo) ? Math.min(o2.lo, o2.snapY != null ? o2.snapY : o2.lo) : (o2.snapY != null ? o2.snapY : o2.y); if (!o2.r) o2.r = ext; });
       const useL = []; for (const o2 of outL) { if (!useL.length || o2.y - useL[useL.length - 1].y >= 1.6) useL.push(o2); }
       if (useL.length >= 2 && (!auto || sc0.hit >= Math.max(2, 0.3 * total))) {
         for (const o2 of useL) { if (!o2.objs.length) { o2.virtual = true; o2.area = (o2.r.u1 - o2.r.u0) * (o2.r.v1 - o2.r.v0) * 0.8; o2.perim = 2 * ((o2.r.u1 - o2.r.u0) + (o2.r.v1 - o2.r.v0)); } }

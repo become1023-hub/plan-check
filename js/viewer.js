@@ -48,8 +48,8 @@
     if (THREE.OrbitControls) {
       controls = new THREE.OrbitControls(camera, renderer.domElement);
       controls.enableDamping = false;
-      // 2점 투시: 위아래로 끌면 눈높이가 바뀐다. 너무 높이 올라가면 수직 방향이 늘어나 보이므로 올려다보는 각을 제한
-      controls.minPolarAngle = Math.PI * 52 / 180;
+      // 보통의 투시(3점). 2점 투시를 켜면 위아래로 끌 때 눈높이만 바뀌도록 각을 제한한다
+      controls.minPolarAngle = TWO_POINT ? Math.PI * 52 / 180 : 0.02;
       controls.maxPolarAngle = Math.PI * 97 / 180;
       controls.addEventListener('change', () => { dirty = true; });
     }
@@ -90,7 +90,7 @@
   // 2점 투시: 카메라는 늘 수평을 보고(건물의 수직선이 화면에서도 수직), 렌즈를 위아래로 밀어 건물을 화면 가운데에 둔다.
   // 카메라 위치는 그대로 두고 시선만 수평으로 돌린 뒤 투영 행렬의 세로 이동 항을 고친다(건축 사진의 시프트 렌즈와 같은 원리)
   function twoPoint() {
-    if (!camera) return;
+    if (!camera || !TWO_POINT) return;
     const t = controls ? controls.target : fitC;
     const p = camera.position;
     const gl = lastFacts && isFinite(lastFacts.gl) ? lastFacts.gl : 0;
@@ -105,6 +105,7 @@
     camera.updateMatrixWorld(true);
   }
   const fitC = { x: 0, y: 0, z: 0 };
+  const TWO_POINT = false; // 2점 투시(수직선을 수직으로)는 꺼 두고 보통의 투시로 본다
   // 시점을 부드럽게 옮긴다. fo = { x, y, z(보는 곳), r(담을 크기), el(내려다보는 각, 도) }. 보는 방향(방위)은 그대로 둔다
   V.flyTo = function (fo, ms) {
     if (!fo || !camera || !controls) return;
@@ -313,8 +314,8 @@
     const r = 0.5 * Math.hypot(b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0);
     const half = (camera.fov * Math.PI / 180) / 2;
     const halfH = Math.atan(Math.tan(half) * Math.min(1, camera.aspect));
-    const dist = r / Math.sin(Math.min(half, halfH)) * 1.08; // 렌즈를 민 만큼 세로가 조금 늘어나 보여 여유를 둔다
-    const dir = new THREE.Vector3(-0.72, 0.46, 1).normalize();
+    const dist = r / Math.sin(Math.min(half, halfH)) * 1.02;
+    const dir = new THREE.Vector3(-0.72, 0.5, 1).normalize();
     fitC.x = c.x; fitC.y = c.y; fitC.z = c.z;
     // 2점 투시에서는 화면 아래쪽이 더 늘어나 보이므로, 상자의 여덟 꼭짓점을 실제로 투영해 보고 거리와 화면 가운데를 맞춘다
     const tg = controls ? controls.target : fitC;
@@ -324,7 +325,7 @@
       if (controls) controls.target.copy(c); else { fitC.x = c.x; fitC.y = c.y; fitC.z = c.z; }
       camera.position.copy(c).addScaledVector(dir, d);
       camera.near = Math.max(0.1, d / 200); camera.far = d * 20;
-      twoPoint();
+      if (TWO_POINT) twoPoint(); else { camera.up.set(0, 1, 0); camera.lookAt(c); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true); }
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
       for (let k = 0; k < 8; k++) {
         v.set(k & 1 ? b.x1 : b.x0, k & 2 ? b.y1 : b.y0, k & 4 ? b.z1 : b.z0).project(camera);
