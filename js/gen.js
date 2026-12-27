@@ -162,7 +162,7 @@
       return { a: best.a, b: best.b, su: best.su, sv: best.sv, fp: best.ar, uA, vA }; };
     const sunOn = !!g.sunOn;
     // N개 층을 같은 평면으로 올리는 안
-    const slim = (c, N) => (N >= 4 && Math.min(c.a, c.b) < 2) || N * fh > 4 * Math.min(c.a * c.su, c.b * c.sv) + 1e-6;
+    const slim = (c, N) => { const Lu = c.a * c.su, Lv = c.b * c.sv, lo = Math.min(Lu, Lv), hi = Math.max(Lu, Lv); return N * fh > 4 * lo + 1e-6 || (N >= 2 && hi > 6 * lo + 1e-6); };
     const uniform = (N) => { const c = plateFor(N * fh, Math.min(fpMax, gfaMax / N)); return c && !slim(c, N) ? Object.assign(c, { N, gfa: c.fp * N }) : null; };
     // 위층의 북쪽 칸을 줄여 가며 더 올리는 안: 아래 k0개 층은 같은 평면, 그 위는 들어가는 만큼만
     const stepped = (k0) => { const base = plateFor(k0 * fh, fpMax); if (!base) return null; const plates = []; let gfa = 0, b = base.b;
@@ -256,7 +256,7 @@
     const TAG = { max: '최대 규모형', cost: '공사비 최소형', time: '공기 최단형' };
     const list = uniq.map((e) => {
       const o = e.x.o, k = e.x.k, sp = o.spec, c = o.c, sy = sysOf(sp.sys), plates = sp.plates, N = plates.length, varies = plates.some((b) => b !== plates[0]);
-      const lead = e.tags.map((t) => (t === 'max' ? '법이 허용하는 연면적을 거의 다 채우면서 층수가 가장 적은 안' + (varies ? '(일조 높이 제한에 맞춰 위층의 정북 쪽 칸을 줄임)' : '') : t === 'cost' ? '견준 ' + scan.length + '가지(' + scan.map((x) => x.k.floors + '층').join('·') + ') 가운데 ㎡당 공사비가 가장 낮은 안' : '견준 안 가운데 공사 기간이 가장 짧은 안' + (k.sys !== sys0.id ? '(구조를 ' + sysName(k.sys) + '로 바꿔 층당 골조 일수를 줄임)' : ''))).join(' · ');
+      const lead = e.tags.map((t) => (t === 'max' ? (k.far >= lim.far * 0.9 ? '법이 허용하는 연면적을 거의 다 채우면서 층수가 가장 적은 안' : '네모 평면 하나로 지을 수 있는 가장 큰 안(용적률 ' + R1(k.far) + '%로, 한도 ' + lim.far + '%의 ' + Math.round(k.far / lim.far * 100) + '%). 필지 모양과 띄울 거리·높이 제한 때문에 더 채우려면 평면을 꺾거나 동을 나눠야 합니다') + (varies ? '(일조 높이 제한에 맞춰 위층의 정북 쪽 칸을 줄임)' : '') : t === 'cost' ? '견준 ' + scan.length + '가지(' + scan.map((x) => x.k.floors + '층').join('·') + ') 가운데 ㎡당 공사비가 가장 낮은 안' : '견준 안 가운데 공사 기간이 가장 짧은 안' + (k.sys !== sys0.id ? '(구조를 ' + sysName(k.sys) + '로 바꿔 층당 골조 일수를 줄임)' : ''))).join(' · ');
       const why = [lead,
         '평면 ' + R1(sp.nu * sp.su) + ' × ' + R1(plates[0] * sp.sv) + ' m · 기둥 간격 ' + R1(sp.su) + (Math.abs(sp.su - sp.sv) > 0.05 ? ' × ' + R1(sp.sv) : '') + ' m(' + (Math.abs(s0 - use.span) > 0.05 ? sy.short + '의 경제 범위 ' + sys0.ecoLo + '~' + sys0.ecoHi + ' m 안에서 용도의 대표 간격 ' + R1(use.span) + ' m에 가장 가까운 ' + R1(s0) + ' m를' : use.name.replace(/\s*\(.*\)/, '') + '의 대표 간격 ' + R1(use.span) + ' m를') + ' 자리에 맞춰 나눔) · ' + sp.nu + ' × ' + plates[0] + '칸',
         '지상 ' + N + '층 · 층고 ' + (Math.round(sp.fh * 100) / 100) + ' m' + (sp.fh > use.fh + 0.01 ? '(대표 층고 ' + R1(use.fh) + ' m에서, 보 아래로 천장고 ' + R1(use.ceil) + ' m가 나오도록 올림)' : '') + ' · 높이 ' + R1(k.H) + ' m' + (varies ? ' · ' + (plates.findIndex((b) => b !== plates[0]) + 1) + '층부터 정북 쪽 칸을 줄임(일조 높이 제한)' : ' · 모든 층이 같은 평면'),
