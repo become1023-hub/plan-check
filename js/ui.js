@@ -1194,7 +1194,8 @@
     const note = $('rpNote'), body = $('rpBody');
     if (!body) return;
     try {
-      const css = await Promise.all(['css/app.css', 'css/mono.css'].map((u) => fetch(u).then((r) => (r.ok ? r.text() : ''))));
+      const hrefs = Array.from(document.querySelectorAll('link[rel="stylesheet"]')).map((l) => l.getAttribute('href') || '').filter((h) => /^css\//.test(h));
+      const css = await Promise.all((hrefs.length ? hrefs : ['css/app.css', 'css/mono.css']).map((u) => fetch(u).then((r) => (r.ok ? r.text() : ''))));
       const tok = document.querySelector('head style') ? document.querySelector('head style').textContent : '';
       const name = ($('tbProject').textContent || '').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim() || 'plan-check';
       const html = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' + esc(name) + ' 검토 보고서</title>' +
